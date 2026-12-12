@@ -183,6 +183,8 @@ nonisolated struct TodoSnapshot: Codable, Sendable {
     var seenOffers: [TodoOffer]?
     /// Custom interval / after-completion recurrence supported by the add-on.
     var customRepeat: Bool?
+    /// [tasks-projects] A list can be a project's task list.
+    var projectLinks: Bool?
 }
 
 /// `POST /tasks/offers/{id}`'s answer.
@@ -257,6 +259,9 @@ final class TasksStore {
     private(set) var goalPagesSupported = false
     /// Custom interval / after-completion recurrence (`custom_repeat: true` in `GET /tasks`).
     private(set) var customRepeatSupported = false
+    /// [tasks-projects] The add-on keeps a list's project (`project_links` in `GET /tasks`, 0.9.103): the link rows and the
+    /// project page's Tasks block show only then (an older add-on would drop the link on the floor).
+    private(set) var projectLinksSupported = false
     /// [goals step 3] Goal offers seen here, by id (newest kept, 80 at most): what a goal's chat card draws once the
     /// gateway has let the offer go ("Answered").
     @ObservationIgnored private var seenOffers: [String: TodoOffer] = [:]
@@ -671,6 +676,7 @@ final class TasksStore {
         goalBotsSupported = goalsSupported && cached.value.goalBots == true
         goalPagesSupported = goalBotsSupported && cached.value.goalPages == true
         customRepeatSupported = cached.value.customRepeat == true
+        projectLinksSupported = listsSupported && cached.value.projectLinks == true
         for offer in cached.value.seenOffers ?? [] { seenOffers[offer.id] = offer }
         if !seenOffers.isEmpty { _ = TodoOfferStates.note(Array(seenOffers.values), whole: false) }
         noteOffers(whole: false)
@@ -692,7 +698,7 @@ final class TasksStore {
                                     goals: goalsSupported ? goals.filter { !TodoIDs.isLocal($0.id) } : nil,
                                     goalBots: goalBotsSupported, goalPages: goalPagesSupported,
                                     seenOffers: seenOffers.isEmpty ? nil : Array(seenOffers.values),
-                                    customRepeat: customRepeatSupported)
+                                    customRepeat: customRepeatSupported, projectLinks: projectLinksSupported)
         PagesCache.write(PagesCached(at: Date().timeIntervalSince1970, value: snapshot), to: url)
     }
 
@@ -739,6 +745,7 @@ final class TasksStore {
             adoptGoals(answer.goals)
             goalBotsSupported = goalsSupported && answer.goalBots
             customRepeatSupported = answer.customRepeat
+            projectLinksSupported = answer.lists && answer.projectLinks
             if !goalBotsSupported { goalPagesSupported = false; goalPagesAsked = false }
             else if !goalPagesAsked {
                 goalPagesAsked = true

@@ -403,6 +403,23 @@ nonisolated struct TodoSettings: Codable, Hashable, Sendable {
 
 /// One of your own sections on the Tasks page (owner 2026-11-04: "can we create sections? And an easy way to move the
 /// tasks amongst the sections"). The list's order is the page's.
+/// [tasks-projects] Owner 2026-12-12: "one home per project". A list's project: its root folder as `SessionProjects.key`
+/// writes it, and the project's name as the gateway last saw it (a cache: the live name wins).
+nonisolated struct TodoProjectLink: Codable, Hashable, Sendable {
+    var key: String
+    var label: String
+
+    init(key: String, label: String) { self.key = key; self.label = label }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.decode(String.self, forKey: .key)
+        label = ((try? c.decodeIfPresent(String.self, forKey: .label)) ?? nil) ?? ""
+    }
+
+    enum CodingKeys: String, CodingKey { case key, label }
+}
+
 nonisolated struct TodoUserSection: Codable, Hashable, Sendable, Identifiable {
     var id: String
     var name: String
@@ -417,13 +434,15 @@ nonisolated struct TodoUserSection: Codable, Hashable, Sendable, Identifiable {
     var inToday = true
     /// When its bot last looked at the list.
     var checkedAt: String?
+    /// [tasks-projects] The project it is the task list of (hermes-hq-push 0.9.103); nil when none, or from an older add-on.
+    var project: TodoProjectLink?
 
-    enum CodingKeys: String, CodingKey { case id, name, color, icon, bot, adds, today, checkedAt = "checked_at" }
+    enum CodingKeys: String, CodingKey { case id, name, color, icon, bot, adds, today, project, checkedAt = "checked_at" }
 
     init(id: String, name: String, color: String? = nil, icon: String? = nil, bot: String? = nil, asksFirst: Bool = false,
-         inToday: Bool = true, checkedAt: String? = nil) {
+         inToday: Bool = true, checkedAt: String? = nil, project: TodoProjectLink? = nil) {
         self.id = id; self.name = name; self.color = color; self.icon = icon; self.bot = bot
-        self.asksFirst = asksFirst; self.inToday = inToday; self.checkedAt = checkedAt
+        self.asksFirst = asksFirst; self.inToday = inToday; self.checkedAt = checkedAt; self.project = project
     }
 
     init(from decoder: Decoder) throws {
@@ -436,6 +455,7 @@ nonisolated struct TodoUserSection: Codable, Hashable, Sendable, Identifiable {
         color = text(.color); icon = text(.icon); bot = text(.bot); checkedAt = text(.checkedAt)
         asksFirst = text(.adds) == "ask"
         inToday = (try? c.decodeIfPresent(Bool.self, forKey: .today)) ?? true
+        project = ((try? c.decodeIfPresent(TodoProjectLink.self, forKey: .project)) ?? nil).flatMap { $0.key.isEmpty ? nil : $0 }
     }
 
     /// As `PUT /tasks/sections` takes it: every field, an unset one sent empty so the gateway clears it.
@@ -448,6 +468,8 @@ nonisolated struct TodoUserSection: Codable, Hashable, Sendable, Identifiable {
         try c.encode(bot ?? "", forKey: .bot)
         try c.encode(asksFirst ? "ask" : "auto", forKey: .adds)
         try c.encode(inToday, forKey: .today)
+        // [tasks-projects] Always sent, so an edit never clears the link; `null` is how it is cleared on purpose.
+        if let project { try c.encode(project, forKey: .project) } else { try c.encodeNil(forKey: .project) }
         try c.encodeIfPresent(checkedAt, forKey: .checkedAt)
     }
 }
@@ -477,10 +499,12 @@ nonisolated struct TodoListAnswer: Decodable, Sendable {
     var goalBots = false
     /// Custom interval / after-completion recurrence (`custom_repeat: true` when an add-on supports it).
     var customRepeat = false
+    /// [tasks-projects] A list can be the task list of a project (`project_links: true`, hermes-hq-push 0.9.103).
+    var projectLinks = false
 
     enum CodingKeys: String, CodingKey {
         case rev, tasks, settings, sections, unchanged, pages, ideas, fields, files, lists, offers, goals
-        case goalBots = "goal_bots", customRepeat = "custom_repeat"
+        case goalBots = "goal_bots", customRepeat = "custom_repeat", projectLinks = "project_links"
     }
 
     init(rev: Int, tasks: [TodoTask]?, settings: TodoSettings? = nil, sections: [TodoUserSection]? = nil, unchanged: Bool = false) {
@@ -520,6 +544,7 @@ nonisolated struct TodoListAnswer: Decodable, Sendable {
         }
         goalBots = ((try? c.decodeIfPresent(Bool.self, forKey: .goalBots)) ?? nil) ?? false
         customRepeat = ((try? c.decodeIfPresent(Bool.self, forKey: .customRepeat)) ?? nil) ?? false
+        projectLinks = ((try? c.decodeIfPresent(Bool.self, forKey: .projectLinks)) ?? nil) ?? false
     }
 }
 
