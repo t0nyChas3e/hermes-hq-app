@@ -1431,8 +1431,8 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             return TasksOverviewListModel(
                 id: list.id,
                 name: list.name,
-                icon: list.icon ?? TodoListIcons.fallback,
-                color: TodoLists.color(list),
+                icon: ProjectTaskLinks.look(of: list).icon ?? list.icon ?? TodoListIcons.fallback,      // [tasks-projects] a linked list wears its project's look
+                color: ProjectTaskLinks.look(of: list).color ?? TodoLists.color(list),
                 subtitle: sub,
                 count: count(.list(list.id)),
                 index: idx,
@@ -1800,6 +1800,9 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         var out: [UIMenuElement] = []
         if !filters.isEmpty { out.append(UIMenu(options: .displayInline, children: filters)) }
         out.append(UIMenu(options: .displayInline, children: organize))
+        if let open = ProjectTaskLinks.openProjectAction(store: store, listID: currentList) {   // [tasks-projects]
+            out.append(UIMenu(options: .displayInline, children: [open]))
+        }
         if let listID = currentList, !store.readOnlyGateway && store.sectionsSupported {
             out.append(UIMenu(options: .displayInline, children: [
                 UIAction(title: "Edit List…", image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in

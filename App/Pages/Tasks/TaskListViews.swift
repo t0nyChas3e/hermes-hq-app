@@ -346,6 +346,8 @@ struct TaskListEditView: View {
             }
             .hqSheetRows()
 
+            if model.store.projectLinksSupported { TaskListProjectRow(model: model).hqSheetRows() }   // [tasks-projects]
+
             if model.store.listsSupported {
                 Section {
                     swatches

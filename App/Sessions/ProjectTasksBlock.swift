@@ -162,6 +162,8 @@ final class ProjectTasksBlock {
         case .done: return []
         case nil: wanted = nil
         }
+        // The one-time "Show these lists on their projects?" sheet, once the page has drawn.
+        DispatchQueue.main.async { [weak host] in if let host { ProjectTaskLinks.offerMatches(from: host) } }
         let list = ProjectTasks.list(forProject: key, paths: Self.paths(key, in: sessions), in: store.sections)
         if list != nil, !linkedMemory.contains(key) {
             UserDefaults.standard.set(Array(linkedMemory.union([key])), forKey: Self.linkedKey(context.account))

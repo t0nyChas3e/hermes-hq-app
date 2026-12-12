@@ -131,6 +131,16 @@ import Testing
         #expect(ProjectTasks.states(ProjectChipCounts(needs: 1, ready: 0, busy: 2)) == [.needsYou, .working])
     }
 
+    @Test func linkedTileWearsTheProjectsLook() {
+        #expect(ProjectTasks.listLook(of: ProjectLook()).icon == "folder")
+        #expect(ProjectTasks.listLook(of: ProjectLook()).color == nil)
+        let look = ProjectLook(symbol: "hammer", color: 8)
+        #expect(ProjectTasks.listLook(of: look).icon == "hammer")
+        #expect(ProjectTasks.listLook(of: look).color == .blue)
+        #expect(ProjectTasks.listLook(of: ProjectLook(emoji: "🚀", color: 0)).icon == "folder")
+        for index in 0..<SessionColors.count { #expect(ProjectTasks.listLook(of: ProjectLook(color: index)).color != nil) }
+    }
+
     // MARK: Names
 
     @Test func foldedNamesIgnoreCaseAccentsAndEdgeSpaces() {

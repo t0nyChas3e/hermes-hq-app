@@ -61,6 +61,7 @@ struct ProjectSettingsPage: View {
         return List { Group {
             if !isHome { look }
             chats
+            if !isHome { ProjectTaskListSection(project: project, projectName: projectName, onChange: onChange) }   // [tasks-projects]
             if !isHome { codingSection }
             notifications
             if !isHome { newChats }

@@ -149,6 +149,18 @@ nonisolated enum ProjectTasks {
         }
     }
 
+    // MARK: Look
+
+    /// The list colour nearest each project colour (`SessionColors.names`' order): a linked list's tile wears it.
+    private static let colourOfProject: [TodoListColor] = [.red, .orange, .yellow, .green, .green, .teal, .teal, .blue, .blue,
+                                                           .purple, .pink, .pink]
+
+    /// What a linked list's tile shows: the project's symbol (a folder when its icon is an emoji or none) and its colour
+    /// (nil when the project has none: the list keeps its own).
+    static func listLook(of look: ProjectLook) -> (icon: String, color: TodoListColor?) {
+        (look.symbol ?? "folder", look.color.flatMap { colourOfProject.indices.contains($0) ? colourOfProject[$0] : nil })
+    }
+
     // MARK: Names
 
     /// A name as the match sheet compares it: case, accents and edge spaces folded away.
