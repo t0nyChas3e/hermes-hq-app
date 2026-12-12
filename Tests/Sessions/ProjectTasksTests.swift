@@ -126,6 +126,11 @@ import Testing
         #expect(ProjectTasks.sum(chats: chats, tasks: tasks) == ProjectChipCounts(needs: 3, ready: 4, busy: 1))
     }
 
+    @Test func pillStatesFollowTheCounts() {
+        #expect(ProjectTasks.states(.zero).isEmpty)
+        #expect(ProjectTasks.states(ProjectChipCounts(needs: 1, ready: 0, busy: 2)) == [.needsYou, .working])
+    }
+
     // MARK: Names
 
     @Test func foldedNamesIgnoreCaseAccentsAndEdgeSpaces() {

@@ -162,7 +162,8 @@ extension SessionStore {
         }
         let defaults = SessionProjects.pillEntries(projectEntries(order: order, bot: botFilter), newest: newest,
                                            order: device.projectOrder, favorites: Set(device.favoriteProjects),
-                                           states: SessionProjects.states(mine, projectsByProfile: displayProjectsByProfile),
+                                           states: SessionProjects.states(mine, projectsByProfile: displayProjectsByProfile)
+                                               .merging(projectTaskStates) { $0.union($1) },   // [tasks-projects]
                                            archived: archivedProjects, showArchived: view.showArchived)
         return SessionManualOrder.ordered(defaults, id: { $0.key }, by: device.projectPillOrder)
     }

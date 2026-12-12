@@ -60,6 +60,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     /// is that bot's chats in no project, not every bot's). Leaving for a project's page or every project drops it.
     private var homePageBot: String?
     private var pageSign = ""            // [project-pills] the project page's header, as last drawn
+    /// [tasks-projects] Owner 2026-12-12: "one home per project". The Tasks block above the project page's chats.
+    private(set) lazy var projectTasks = ProjectTasksBlock(host: self)
+    private var tasksSigns: [String: Int] = [:]
     /// [three-piles] A project's page lists its archived chats as Done: they are read the first time a page shows.
     private var doneRequested = false
     /// [project-edge-swipe] A swipe in from the leading edge on a project's page goes back, as a pushed page's does.
@@ -1062,9 +1065,15 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             elementKind: UICollectionView.elementKindSectionHeader) { [weak self] header, _, indexPath in
             self?.configureHeader(header, section: indexPath.section)
         }
+        let tasksCells = projectTasks.registrations()   // [tasks-projects]
         dataSource = UICollectionViewDiffableDataSource<String, String>(collectionView: collectionView) { [weak self] collectionView, indexPath, id in
             let cell: UICollectionViewCell
-            if id.hasPrefix(Self.projectMatchPrefix) {
+            if ProjectTasksBlock.isKey(id) {   // [tasks-projects]
+                let kind = id == ProjectTasksBlock.headKey ? tasksCells.head : id == ProjectTasksBlock.noteKey ? tasksCells.note
+                    : id == ProjectTasksBlock.footKey ? tasksCells.foot : nil
+                cell = kind.map { collectionView.dequeueConfiguredReusableCell(using: $0, for: indexPath, item: id) }
+                    ?? collectionView.dequeueConfiguredReusableCell(using: tasksCells.row, for: indexPath, item: id)
+            } else if id.hasPrefix(Self.projectMatchPrefix) {
                 cell = collectionView.dequeueConfiguredReusableCell(using: matchRegistration, for: indexPath, item: id)
             } else if id == Self.otherAppsKey {
                 cell = collectionView.dequeueConfiguredReusableCell(using: appsRegistration, for: indexPath, item: id)
@@ -2141,7 +2150,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             // screen beside the chat, so only the chat on show stays there once read.
             if paneKeepsSelection { store.keepNew.formIntersection(onShowKey.map { [$0] } ?? []) }
             store.holdNew()
-            groups = store.listGroups(order: chipBots.map(\.id), botNames: names)
+            groups = projectTasks.withTaskCounts(store.listGroups(order: chipBots.map(\.id), botNames: names), sessions: store)   // [tasks-projects]
+            store.projectTaskStates = ProjectTasksBlock.pillStates(store.projectEntries(order: chipBots.map(\.id), bot: store.botFilter), sessions: store)
             sessions = groups.flatMap(\.sessions)
             // [openclaw-chats] The Mac's way into the sessions table: the list's last row (the iPhone's is in Filter).
             if isOpenClaw, DeviceWord.isMac, store.statusChip == nil, !sessions.isEmpty || groups.contains(where: \.collapsed),
@@ -2239,7 +2249,11 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             snapshot.appendItems(items, toSection: section)
             if group.id == "project-matches" { snapshot.appendItems(projectHits, toSection: section) }
             if group.id == SessionListPipeline.otherAppsId { snapshot.appendItems([Self.otherAppsKey], toSection: section) }
-            if group.id == SessionListPipeline.pageId { snapshot.appendItems([Self.pageKey], toSection: section) }
+            if group.id == SessionListPipeline.pageId {
+                snapshot.appendItems([Self.pageKey], toSection: section)
+                // [tasks-projects] The page's Tasks block, above its chats (the same section: no section number shifts).
+                snapshot.appendItems(projectTasks.items(pageKey: group.pageKey, sessions: store, chip: store?.statusChip), toSection: section)
+            }
             if group.id == Self.manageGroupId { snapshot.appendItems([Self.manageKey], toSection: section) }
             if !group.collapsed, group.more > 0 || group.expanded {
                 snapshot.appendItems([Self.moreKey(group.id)], toSection: section)
@@ -2269,6 +2283,10 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             if sign != pageSign, snapshot.itemIdentifiers.contains(Self.pageKey) { snapshot.reconfigureItems([Self.pageKey]) }
             pageSign = sign
         }
+        // [tasks-projects] A task row or the heading whose words changed is drawn again in place.
+        let tasksChanged = projectTasks.changedKeys(previous: tasksSigns).filter { snapshot.itemIdentifiers.contains($0) }
+        if !tasksChanged.isEmpty { snapshot.reconfigureItems(tasksChanged) }
+        tasksSigns = projectTasks.lastSigns
         // The Other Apps row redraws when its platforms, count or time change.
         if let apps = groups.first(where: { $0.id == SessionListPipeline.otherAppsId }) {
             let sign = apps.platforms.joined(separator: ",") + "|\(apps.total)|" + ListTime.string(apps.newest) + "|\(apps.waiting)|\(Theme.isDesktop)"
@@ -2721,6 +2739,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             return
         }
         if id == Self.pageKey { collectionView.deselectItem(at: indexPath, animated: false); return }   // [project-pills]
+        if projectTasks.select(id) { collectionView.deselectItem(at: indexPath, animated: false); return }   // [tasks-projects]
         if id == Self.manageKey {
             collectionView.deselectItem(at: indexPath, animated: false)
             organizer?.openOpenClawManageSessions()
@@ -2737,11 +2756,11 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
 
     /// [project-cards] New Chat is not a row to select: its menu takes the tap.
     func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool {
-        dataSource.itemIdentifier(for: indexPath).map { Self.groupId(newKey: $0) == nil && $0 != Self.pageKey } ?? true
+        dataSource.itemIdentifier(for: indexPath).map { Self.groupId(newKey: $0) == nil && $0 != Self.pageKey && ProjectTasksBlock.selectable($0) } ?? true
     }
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
-        dataSource.itemIdentifier(for: indexPath).map { Self.groupId(newKey: $0) == nil && $0 != Self.pageKey } ?? true
+        dataSource.itemIdentifier(for: indexPath).map { Self.groupId(newKey: $0) == nil && $0 != Self.pageKey && ProjectTasksBlock.selectable($0) } ?? true
     }
 
     /// [page-count-chips] Each count chip on a project's page filters strictly and independently (`Needs You`, `New`, `Working`).
@@ -2824,7 +2843,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
                         point: CGPoint) -> UIContextMenuConfiguration? {
         guard let indexPath = indexPaths.first, let item = dataSource.itemIdentifier(for: indexPath),
-              Self.groupId(moreKey: item) == nil, Self.groupId(newKey: item) == nil else { return nil }
+              Self.groupId(moreKey: item) == nil, Self.groupId(newKey: item) == nil, !ProjectTasksBlock.isKey(item) else { return nil }
         let id = Self.realKey(item)
         if let organizer, let session = sessionsByID[item] {
             return busy.contains(id) ? nil : organizer.contextMenu(for: session, key: id, row: item)

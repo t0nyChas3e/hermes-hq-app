@@ -364,6 +364,9 @@ final class SessionStore {
     var botFilter: String?
     /// [sessions-fresh] The New or Working chip. In memory only, as the bot chip.
     var statusChip: SessionStatusChip?
+    /// [tasks-projects] Owner 2026-12-12: "one home per project". What a project's task list adds to its pill's states (its
+    /// open tasks that need you, are finished or are being worked on), by project key; the app sets it as Tasks changes.
+    @ObservationIgnored var projectTaskStates: [String: Set<SessionProjectState>] = [:]
     /// Ephemeral, scoped to the project whose header selected it.
     var projectPRFilter: (key: String, state: SessionPRStatus.State)?
     /// Ephemeral coding pipeline bucket filter (Ready / Needs You / Active / Shipped), scoped to one coding project.

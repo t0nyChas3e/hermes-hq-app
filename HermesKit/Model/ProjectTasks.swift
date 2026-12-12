@@ -127,6 +127,15 @@ nonisolated enum ProjectTasks {
     /// Chats and tasks: what a project's chips, pill, card badge and sidebar row say. Sessions' own pill stays chats-only.
     static func sum(chats: ProjectChipCounts, tasks: ProjectChipCounts) -> ProjectChipCounts { chats + tasks }
 
+    /// What a project's pill takes from its tasks: the same three states the chats give it.
+    static func states(_ counts: ProjectChipCounts) -> Set<SessionProjectState> {
+        var out = Set<SessionProjectState>()
+        if counts.needs > 0 { out.insert(.needsYou) }
+        if counts.ready > 0 { out.insert(.ready) }
+        if counts.busy > 0 { out.insert(.working) }
+        return out
+    }
+
     /// The heading's words: "Tasks, 7", or just "Tasks" with none open.
     static func heading(open: Int) -> String { open > 0 ? "Tasks, \(open)" : "Tasks" }
 

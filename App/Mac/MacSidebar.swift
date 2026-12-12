@@ -2659,6 +2659,7 @@ final class MacSidebar: UIView {
             }
             countsByProject[pKey] = entry
         }
+        ProjectTasksBlock.addCounts(to: &countsByProject, keys: pills.map(\.key), sessions: store)   // [tasks-projects] chats + tasks
         let hasProjects = !pills.isEmpty
         let hidden = !hasProjects || sessionsProjectsFolded
         let sig = "\(hidden)|\(totalChats)|" + pills.map { pill in
