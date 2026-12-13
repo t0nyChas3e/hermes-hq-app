@@ -464,9 +464,10 @@ final class AppModel: AppServices {
 
     /// [tasks] A task's own chat: born hidden (never in Sessions, nor the desktop app's sidebar) under `sessionTitle`,
     /// headed `shownTitle` here; `created` gets the stored id once the gateway made it, so the task can keep it.
-    func taskChat(for bot: Bot, sessionTitle: String, shownTitle: String,
+    /// [tasks-projects] `folder`: a task of a list linked to a project starts in the project's root folder (still hidden).
+    func taskChat(for bot: Bot, sessionTitle: String, shownTitle: String, folder: String? = nil,
                   created: @escaping @MainActor (String) -> Void) -> ChatSessionModel {
-        let chat = freshChat(for: bot, folder: nil, shownTitle: shownTitle,
+        let chat = freshChat(for: bot, folder: folder, shownTitle: shownTitle,
                              extra: ["title": .string(sessionTitle), "hidden": true], created: created)
         // [tasks] Opening the task's page makes no chat: the first message (or starting to write) does.
         if let live = chat as? LiveChatSession {

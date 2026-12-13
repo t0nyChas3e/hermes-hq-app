@@ -77,6 +77,8 @@ struct TodoRowModel: Hashable {
     var goalMark = false
     /// That goal's name, for VoiceOver ("for <goal>").
     var goalName: String?
+    /// [tasks-projects] The pull request its chat made (a project's page draws it as a small mark before the date).
+    var prState: SessionPRStatus.State?
 }
 
 extension TodoRowModel {
@@ -200,6 +202,7 @@ struct TodoRowView: View {
                     // goal's mark in that place instead. Neither at the largest sizes (the spoken words stay).
                     if !large {
                         if row.goalMark { goalMark(font: .footnote) } else if let icon = row.listIcon { listMark(icon, font: .footnote) }
+                        if let pr = row.prState { prMark(pr) }   // [tasks-projects]
                     }
                     if let profile = faceAtEnd { lineFace(profile) }
                     if let when = row.words.when {
@@ -254,6 +257,7 @@ struct TodoRowView: View {
         if !row.words.spoken.isEmpty { parts.append(row.words.spoken) }
         if let list = row.listName { parts.append("in \(list)") }
         if let goal = row.goalName { parts.append("for \(goal)") }
+        if let pr = row.prState { parts.append("pull request \(pr.rawValue)") }   // [tasks-projects]
         return parts.joined(separator: ", ")
     }
 
@@ -303,6 +307,17 @@ struct TodoRowView: View {
             #if targetEnvironment(macCatalyst)
             .help(row.listName.map { "List: \($0)" } ?? "List")
             #endif
+    }
+
+    /// [tasks-projects] The pull request the task's chat made, in its state's colour, as a chat's row draws it.
+    private func prMark(_ state: SessionPRStatus.State) -> some View {
+        Image(uiImage: SessionPRGlyph.image(state)).renderingMode(.template)
+            .resizable().scaledToFit()
+            .frame(width: HQFont.scaled(12), height: HQFont.scaled(12))
+            .foregroundStyle(Color(uiColor: SessionPRGlyph.color(state)))
+            .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + HQFont.preferred(.footnote).xHeight / 2 }
+            .accessibilityHidden(true)
+            .accessibilityIdentifier("tasks.pr-mark")
     }
 
     /// [goals] The goal's mark, grey, centred on the words' x-height beside it, as the list's icon is.

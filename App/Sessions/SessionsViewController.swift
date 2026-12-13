@@ -600,11 +600,13 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             // Sort By Tokens or Cost).
             config.headerMode = self?.drawsHeader(section) == true ? .supplementary : .none
             config.leadingSwipeActionsConfigurationProvider = { [weak self] indexPath in
+                if let self, let item = self.dataSource.itemIdentifier(for: indexPath), ProjectTasksBlock.isKey(item) { return self.projectTasks.leadingSwipe(for: item) }   // [tasks-projects]
                 guard let self, let organizer = self.organizer, let item = self.dataSource.itemIdentifier(for: indexPath),
                       !self.busy.contains(Self.realKey(item)), let session = self.sessionsByID[item] else { return nil }
                 return organizer.leadingActions(for: session, quickPR: self.codingQuickSwipeAction(for: session))
             }
             config.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
+                if let self, let item = self.dataSource.itemIdentifier(for: indexPath), ProjectTasksBlock.isKey(item) { return self.projectTasks.trailingSwipe(for: item) }   // [tasks-projects]
                 guard let self, let organizer = self.organizer, let item = self.dataSource.itemIdentifier(for: indexPath),
                       !self.busy.contains(Self.realKey(item)), let session = self.sessionsByID[item] else { return nil }
                 return organizer.trailingActions(for: session, key: Self.realKey(item))
@@ -2823,7 +2825,22 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         next.wantsPriorityOverSystemBehavior = true
         let prev = UIKeyCommand(title: "Previous Chat in Queue", action: #selector(stepQueuePrevious), input: UIKeyCommand.inputUpArrow, modifierFlags: [.alternate])
         prev.wantsPriorityOverSystemBehavior = true
+        // [tasks-projects] Space on a task row of the project page ticks it off (Undo); on anything else it is left alone.
+        if DeviceWord.isMac, projectTasks.focusedTaskID != nil {
+            let tick = UIKeyCommand(title: "Mark Task Done", action: #selector(tickFocusedTask), input: " ")
+            tick.wantsPriorityOverSystemBehavior = true
+            return [next, prev, tick]
+        }
         return [next, prev]
+    }
+
+    @objc private func tickFocusedTask() { projectTasks.tickFocused() }
+
+    /// [tasks-projects] The item the keys act on: the one the keyboard focus is on, else the selected one.
+    var focusedItemKey: String? {
+        guard isViewLoaded, dataSource != nil else { return nil }
+        let focused = (UIFocusSystem.focusSystem(for: self)?.focusedItem as? UICollectionViewCell).flatMap { collectionView.indexPath(for: $0) }
+        return (focused ?? collectionView.indexPathsForSelectedItems?.first).flatMap { dataSource.itemIdentifier(for: $0) }
     }
 
     @objc private func stepQueueNext() { stepQueue(delta: 1) }
@@ -2842,8 +2859,11 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
 
     func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
                         point: CGPoint) -> UIContextMenuConfiguration? {
+        if let indexPath = indexPaths.first, let item = dataSource.itemIdentifier(for: indexPath), ProjectTasksBlock.isKey(item) {
+            return projectTasks.contextMenu(for: item)   // [tasks-projects]
+        }
         guard let indexPath = indexPaths.first, let item = dataSource.itemIdentifier(for: indexPath),
-              Self.groupId(moreKey: item) == nil, Self.groupId(newKey: item) == nil, !ProjectTasksBlock.isKey(item) else { return nil }
+              Self.groupId(moreKey: item) == nil, Self.groupId(newKey: item) == nil else { return nil }
         let id = Self.realKey(item)
         if let organizer, let session = sessionsByID[item] {
             return busy.contains(id) ? nil : organizer.contextMenu(for: session, key: id, row: item)

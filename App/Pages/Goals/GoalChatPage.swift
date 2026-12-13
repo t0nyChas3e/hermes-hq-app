@@ -41,7 +41,7 @@ enum GoalChats {
                                                            lastActive: nil, source: nil, unread: false, isRunning: false))
         } else {
             let id = goal.id
-            model = context.pages.taskChat(for: bot, sessionTitle: sessionTitle(goal), shownTitle: goal.title) { stored in
+            model = context.pages.taskChat(for: bot, sessionTitle: sessionTitle(goal), shownTitle: goal.title, folder: nil) { stored in
                 let made = TodoChat(profile: bot.id, sessionId: stored)
                 remember(made, goal: id, account: account)
                 Task { _ = await store.patchGoal(id, ["chat": made.json]) }

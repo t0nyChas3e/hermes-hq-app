@@ -267,7 +267,10 @@ enum TaskPage {
         } else {
             guard let bot = TaskChatLinks.bot(for: task, bots: context.bots) else { return nil }
             let id = task.id
-            model = context.pages.taskChat(for: bot, sessionTitle: TaskChatLinks.sessionTitle(task), shownTitle: task.title) { stored in
+            // [tasks-projects] A task of a linked list starts in its project's folder; the page says so only if it did.
+            let folder = ProjectTaskLinks.chatFolder(for: task, store: store)
+            model = context.pages.taskChat(for: bot, sessionTitle: TaskChatLinks.sessionTitle(task), shownTitle: task.title, folder: folder) { stored in
+                ProjectTaskLinks.rememberFolder(folder, task: id, account: account)
                 let made = TodoChat(profile: bot.id, sessionId: stored)
                 TaskChatLinks.remember(made, task: id, account: account, unsaved: true)
                 TaskChatLinks.save(made, task: id, store: store, account: account)

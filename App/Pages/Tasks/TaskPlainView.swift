@@ -409,6 +409,11 @@ struct TaskPlainView: View {
                     if let helper = task.helper {
                         HeadImage(raw: model.head(helper), profile: helper, size: dp(18)).frame(width: dp(18), height: dp(18)).accessibilityHidden(true)
                         Text(model.botName(helper)).foregroundStyle(Color.hqLabel).lineLimit(1)
+                        // [tasks-projects] Where its chat started: said only when it did start in a project's folder.
+                        if let folder = ProjectTaskLinks.worksIn(task, account: model.context.account) {
+                            Text("· \(folder)").foregroundStyle(Color.hqLabel2).lineLimit(1).truncationMode(.head)
+                                .accessibilityIdentifier("task.works-in")
+                        }
                     } else {
                         Text("You").foregroundStyle(Color.hqLabel)
                         // [task-lists] The list's bot looks after this task without being on it: said in words, not

@@ -17,7 +17,8 @@ protocol PagesServices: AnyObject {
     /// [tile-chats] A tile's own fresh chat (New Tile, Change…): born hidden from every list, opened from its tile.
     func tileChat(for bot: Bot) -> ChatSessionModel
     /// [tasks] A task's own chat, born hidden from every list (AppModel.taskChat).
-    func taskChat(for bot: Bot, sessionTitle: String, shownTitle: String,
+    /// [tasks-projects] `folder`: where it starts, for a task of a list linked to a project.
+    func taskChat(for bot: Bot, sessionTitle: String, shownTitle: String, folder: String?,
                   created: @escaping @MainActor (String) -> Void) -> ChatSessionModel
     /// [tiles] A bot's own model's name ("Sonnet 5"), for a tile's job that names none; nil when unknown.
     func botModelName(_ profile: String) -> String?
@@ -31,7 +32,7 @@ extension PagesServices {
     /// Services with no hidden chats of their own (demos, tests): a fresh chat as `newChat` makes it.
     func tileChat(for bot: Bot) -> ChatSessionModel { newChat(for: bot, folder: nil) }
     func botModelName(_ profile: String) -> String? { nil }
-    func taskChat(for bot: Bot, sessionTitle: String, shownTitle: String,
+    func taskChat(for bot: Bot, sessionTitle: String, shownTitle: String, folder: String?,
                   created: @escaping @MainActor (String) -> Void) -> ChatSessionModel {
         UnavailableChat(title: shownTitle, profile: bot.id, head: bot.head)
     }

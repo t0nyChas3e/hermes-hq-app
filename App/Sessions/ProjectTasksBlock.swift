@@ -35,10 +35,12 @@ final class ProjectTasksBlock {
         return key.hasPrefix(prefix) ? String(key.dropFirst(prefix.count)) : nil
     }
 
-    private weak var host: SessionsViewController?
+    weak var host: SessionsViewController?
     private(set) var block: Block?
     private var signs: [String: Int] = [:]
     private var ticking = Set<String>()
+    /// [tasks-projects] When each task's chat was last asked for its pull request.
+    var prAsked: [String: Date] = [:]
     nonisolated(unsafe) private var observer: NSObjectProtocol?
     private var readFor: ObjectIdentifier?
 
@@ -62,7 +64,7 @@ final class ProjectTasksBlock {
     // MARK: Data
 
     /// The gateway's task store, once Tasks is on and the add-on keeps project links; nil shows nothing at all.
-    private static func tasksStore() -> (store: TasksStore, context: MorePages.Context)? {
+    static func tasksStore() -> (store: TasksStore, context: MorePages.Context)? {
         guard let context = MorePages.context, !TasksHub.isOff(context.account) else { return nil }
         let store = TasksHub.store(context)
         store.prepare()
@@ -174,9 +176,11 @@ final class ProjectTasksBlock {
         let now = Date()
         let heads = Dictionary(context.bots.map { ($0.id, $0.head) }, uniquingKeysWith: { first, _ in first })
         let name: (String?) -> String = { [bots = context.bots] in PagesNames.botName($0 ?? "default", bots: bots) }
-        let rows = shown.map { task in
-            TodoRowModel.make(task, kind: .open, now: now, botName: name, head: task.helper.flatMap { heads[$0] ?? nil },
-                              ticking: ticking.contains(task.id))
+        let rows = shown.map { task -> TodoRowModel in
+            var row = TodoRowModel.make(task, kind: .open, now: now, botName: name, head: task.helper.flatMap { heads[$0] ?? nil },
+                                        ticking: ticking.contains(task.id))
+            row.prState = prState(of: task, projectKey: key, sessions: sessions, account: context.account)   // [tasks-projects]
+            return row
         }
         let done = list.map { list in store.tasks.filter { $0.section == list.id && $0.isDone }.count } ?? 0
         let all = list != nil && (open.count > shown.count || (wanted == nil && done > 0))
@@ -185,7 +189,7 @@ final class ProjectTasksBlock {
                       folded: isFolded(key, account: context.account) && !needsYou, rows: rows,
                       note: shown.isEmpty ? ProjectTasks.emptyWords(chip: wanted) : nil,
                       allWords: all ? "All Tasks, \(open.count)" : nil, failed: false,
-                      canAdd: list != nil && context.canWrite)
+                      canAdd: context.canWrite)
         return allKeys
     }
 
@@ -242,15 +246,17 @@ final class ProjectTasksBlock {
         let head = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, _ in
             guard let self, let block = self.block else { return }
             let view = ProjectTasksHeadView(heading: block.heading, folded: block.folded, foldable: !block.failed, canAdd: block.canAdd,
-                                            onFold: { [weak self] in self?.toggleFold() }, onAdd: { [weak self] in self?.newTask() })
+                                            onFold: { [weak self] in self?.toggleFold() }, onAdd: { [weak self] in self?.addTask() })
             cell.contentConfiguration = UIHostingConfiguration { view }.hqMargins().margins(.all, 0).minSize(height: 0)
             cell.accessibilityIdentifier = "sessions.projectTasks.head"
             style(cell, selectable: false)
         }
         let row = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, key in
             guard let self, let id = Self.taskID(rowKey: key), let model = self.block?.rows.first(where: { $0.id == id }) else { return }
+            let actions = self.actions(for: id)
+            let canWrite = MorePages.context?.canWrite == true
             cell.contentConfiguration = UIHostingConfiguration {
-                TodoRowView(row: model, toggle: { [weak self] in self?.tick(id) }, open: { [weak self] in self?.open(id) })
+                ProjectTaskRowView(row: model, actions: actions, canWrite: canWrite)   // [tasks-projects] hover ✓ Snooze ⋯ on the Mac
             }.hqMargins().margins(.all, 0).minSize(height: 0)
             cell.accessibilityIdentifier = "task-row-\(model.title)"
             style(cell, selectable: true)
@@ -303,30 +309,10 @@ final class ProjectTasksBlock {
         host.navigationController?.pushViewController(page, animated: true)
     }
 
-    private func open(_ id: String) {
-        guard let host, let (store, context) = Self.tasksStore(), store.task(id) != nil else { return }
-        Haptics.play(.soft)
-        var beside = false
-        #if targetEnvironment(macCatalyst)
-        beside = (host.tabBarController as? MainTabController)?.split?.isDouble == true
-        #endif
-        let page = TodoSheet.page(taskID: id, store: store, context: context, beside: beside)
-        TodoSheet.model(of: page)?.onMarkedDone = { [weak self] task in self?.offerUndo(task, store: store) }
-        page.hidesBottomBarWhenPushed = true
-        host.openDetail(page)
-    }
-
-    private func newTask() {
-        guard let host, let id = block?.listID, let (store, context) = Self.tasksStore() else { return }
-        Haptics.play(.selection)
-        let sheet = NewTodoSheet.make(store: store, bots: context.bots, preferredBot: nil, section: id) { [weak host] _ in
-            host?.reload(animated: true)
-        }
-        host.present(sheet, animated: true)
-    }
+    func open(_ id: String) { openTask(id, asking: nil) }
 
     /// The circle: done at once (it leaves the block), with Undo.
-    private func tick(_ id: String) {
+    func tick(_ id: String) {
         guard let (store, _) = Self.tasksStore(), let task = store.task(id), !ticking.contains(id) else { return }
         PagesHaptics.success()
         ticking.insert(id)
@@ -342,7 +328,7 @@ final class ProjectTasksBlock {
     }
 
     /// A repeating task has already rolled to its next date: no Undo for it, as in Tasks.
-    private func offerUndo(_ task: TodoTask, store: TasksStore) {
+    func offerUndo(_ task: TodoTask, store: TasksStore) {
         guard task.repeatRule == nil || task.whoKind == .bot else { return }
         UndoPill.show(label: "Marked Done", wayBack: "“\(task.title)” is back on the list", in: host) {
             Task { if await !store.setDone(task.id, false) { PagesHaptics.error() } }
