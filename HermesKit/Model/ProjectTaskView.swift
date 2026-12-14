@@ -154,8 +154,8 @@ nonisolated extension ProjectTasks {
 
     // MARK: Rows
 
-    /// The block's rows: the open tasks the view lets through, in its order, up to three. Tasks that need you are never
-    /// cut off (five at most). A header chip overrides Show: it lists every task in its state (five at most).
+    /// The block's rows: the open tasks the view lets through, in its order, up to three, widened to the number
+    /// that need you (five at most). A header chip overrides Show: it lists every task in its state (five at most).
     static func rows(_ open: [TodoTask], view: ProjectTaskView, chip: ProjectTaskState? = nil, now: Date,
                      calendar: Calendar = .current) -> [TodoTask] {
         guard !view.hidden else { return [] }

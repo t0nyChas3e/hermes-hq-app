@@ -38,9 +38,9 @@ extension ProjectTasksBlock {
             return menu
         }
         var children: [UIMenuElement] = [
-            pick("Show", "sessions.filter.tasks.showing", symbol: "checklist", current: view.show,
+            pick("Show Tasks", "sessions.filter.tasks.showing", symbol: "checklist", current: view.show,
                  options: ProjectTaskShow.allCases.map { ($0.title, $0) }) { $0.show = $1 },
-            pick("Sort By", "sessions.filter.tasks.sort", symbol: "arrow.up.arrow.down", current: view.sort,
+            pick("Sort Tasks", "sessions.filter.tasks.sort", symbol: "arrow.up.arrow.down", current: view.sort,
                  options: ProjectTaskSort.allCases.map { ($0.title, $0) }) { $0.sort = $1 },
             pick("Who", "sessions.filter.tasks.who", symbol: "person.2", current: view.who,
                  options: [("Everyone", nil)] + TodoWho.allCases.map { (ProjectTasks.whoTitle($0), $0) }) { $0.who = $1 },

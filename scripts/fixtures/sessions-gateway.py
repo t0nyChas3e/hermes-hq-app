@@ -308,6 +308,58 @@ def configure(params):
             written['revisions'][key] = written['revisions'].get(key, 1) + 1
         return {'ok': True, 'applied': {'ui_meta': True, 'ui_meta_revisions': {k: written['revisions'][k] for k in incoming}}}
 
+# [tasks-projects] A small tasks add-on for the Website project's page (seed everyday): one list linked to the project and a
+# few tasks, so the page's Tasks block, its Filter menu and its swipes can be looked at. GET/PUT sections/PATCH/DELETE.
+TASKS_ROUTE = '/api/plugins/hermes-hq-push/tasks'
+TSTATE = {'rev': 1, 'sections': [], 'tasks': {}}
+TASKS_ON = os.environ.get('HQN_SESSIONS_TASKS') == '1'   # the run asks for the tasks add-on
+
+def seed_tasks():
+    import datetime
+    today = datetime.date.today()
+    stamp = datetime.datetime.now().astimezone().isoformat(timespec='seconds')
+    def day(n): return (today + datetime.timedelta(days=n)).isoformat()
+    TSTATE['sections'] = [{'id': 'sec_site', 'name': 'Website', 'color': 'blue', 'icon': 'globe', 'bot': 'default',
+                           'project': {'key': f'{HOME}/site', 'label': 'Website'}}]
+    rows = [('t1', 'Pick fix A or B for the signup form', 'bot', 'default', 'needs_you', None, 1),
+            ('t2', 'Rewrite the pricing page', 'bot', 'default', 'ready', day(0), 2),
+            ('t3', 'Update the footer links', 'me', None, 'open', day(0), 3),
+            ('t4', 'Compress the hero images', 'me', None, 'open', day(0), 4),
+            ('t5', 'Add the cookie notice', 'bot', 'herald', 'working', day(2), 5),
+            ('t6', 'Write the launch post', 'me', None, 'open', day(5), 6),
+            ('t7', 'Check the 404 page', 'me', None, 'open', None, 7)]
+    TSTATE['tasks'] = {}
+    for tid, title, who, bot, status, due, pos in rows:
+        TSTATE['tasks'][tid] = {'id': tid, 'rev': 1, 'title': title, 'notes': '', 'who': who, 'bot': bot, 'status': status,
+                                'status_note': '', 'due': due, 'repeat': None, 'prep': False, 'steps': [], 'made': [],
+                                'source': {'kind': 'app'}, 'created_at': stamp, 'updated_at': stamp, 'done_at': None,
+                                'created_by': 'you', 'log': [], 'section': 'sec_site', 'position': 1_800_000_000 + pos,
+                                'watch': '', 'chat': {}, 'priority': 1 if pos == 2 else 0, 'tags': ['launch'] if pos in (2, 6) else [],
+                                'alert': None, 'starts': None}
+
+def tasks_route(method, path, body):
+    rest = path[len(TASKS_ROUTE):].strip('/')
+    if rest == '' and method == 'GET':
+        return 200, {'rev': TSTATE['rev'], 'tasks': list(TSTATE['tasks'].values()), 'sections': TSTATE['sections'],
+                     'settings': {'enabled': True, 'capture': 'ask', 'group': 'smart', 'sort': 'smart', 'ideas': False,
+                                  'prep_per_day': 6, 'quiet_start': '22:00', 'quiet_end': '08:00', 'prep_every_hours': 3},
+                     'fields': True, 'files': True, 'lists': True, 'pages': True, 'ideas': 0, 'offers': [], 'project_links': True}
+    if rest == 'sections' and method == 'PUT':
+        TSTATE['sections'] = [dict(x, id=x.get('id') or f'sec_{i}') for i, x in enumerate(body.get('sections') or []) if x.get('name')]
+        TSTATE['rev'] += 1
+        return 200, {'rev': TSTATE['rev'], 'sections': TSTATE['sections']}
+    task = TSTATE['tasks'].get(rest)
+    if task and method == 'PATCH':
+        for key in ('status', 'due', 'who', 'bot', 'title', 'section'):
+            if key in body: task[key] = body[key]
+        task['rev'] += 1; TSTATE['rev'] += 1
+        if body.get('status') == 'done': task['done_at'] = task['updated_at']
+        return 200, dict(task)
+    if task and method == 'DELETE':
+        TSTATE['tasks'].pop(rest); TSTATE['rev'] += 1
+        return 200, {'ok': True}
+    return 404, {'detail': 'Not Found'}
+
 def seed():
     SESSIONS.clear(); PENDING.clear(); PENDING_SEED.clear(); PROJECTS.clear(); META_WRITES.clear()
     BOTS[:] = DEFAULT_BOTS; BOT_NAMES.clear(); BOT_NAMES.update({name: title for name, title, _ in BOTS})
@@ -876,8 +928,10 @@ def handler(gateway):
         def route(self, method, body):
             url = urlparse(self.path); path, query = url.path, parse_qs(url.query)
             one = lambda key: (query.get(key) or [''])[0]
+            if (path == TASKS_ROUTE or path.startswith(TASKS_ROUTE + '/')) and TASKS_ON:   # [tasks-projects]
+                return tasks_route(method, path, body)
             if path == '/api/plugins/hermes-hq-push/status' and method == 'GET':
-                return 200, {'sessionUnread': not MODE.get('oldUnreadAddon', False)}
+                return 200, {'sessionUnread': not MODE.get('oldUnreadAddon', False), **({'tasks': True} if TASKS_ON else {})}
             if path == '/api/plugins/hermes-hq-push/sessions/unread' and method == 'GET':
                 if MODE.get('oldUnreadAddon'): return 404, {'detail': 'Not Found'}
                 only = one('profile') or 'all'
@@ -1234,6 +1288,7 @@ def bad_rows():
     ]
 
 def reseed():
+    if TASKS_ON: seed_tasks()   # [tasks-projects]
     with lock:
         state['rest'].clear(); state['rpc'].clear()
         fails.clear(); rpc_fails.clear(); MODE.clear()
