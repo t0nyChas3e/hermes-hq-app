@@ -303,7 +303,9 @@ final class TaskListEditModel {
         let next = draft
         Task {
             guard store.sections.first(where: { $0.id == id }) != next else { return }
-            if await !store.saveSection(next) {
+            // [tasks-projects] A project sits on one list: the list that held it lets go here as it does on the gateway.
+            let all = ProjectTasks.linking(next.id, to: next.project, in: store.sections.map { $0.id == next.id ? next : $0 })
+            if await store.saveSections(all) == nil {
                 PagesHaptics.error()
                 if draft == next, let kept = store.sections.first(where: { $0.id == id }) { draft = kept; name = kept.name }
             }

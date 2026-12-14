@@ -2437,6 +2437,18 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
     /// Asks for a name, makes the list, moves `ids` into it (Move To › New List…) and shows it.
     private func promptNewList(moving ids: [String], after: (() -> Void)? = nil) {
         guard !store.readOnlyGateway else { notices.show(JobsStore.readOnlyNotice); return }
+        // [tasks-projects] Owner 2026-12-13: "New List: Name + Project". With project links and a project to pick: a sheet.
+        if let sheet = NewTaskListSheet.make(store: store, onMade: { [weak self] made in
+            guard let self else { return }
+            Task {
+                if !ids.isEmpty { await self.store.move(ids, to: made.id) }
+                after?()
+                self.show(.list(made.id))
+            }
+        }) {
+            present(sheet, animated: true)
+            return
+        }
         askName(title: "New List", message: "Group your tasks your way, like Home, Work or Errands.", name: "", action: "Add") { [weak self] name in
             guard let self else { return }
             Task {
