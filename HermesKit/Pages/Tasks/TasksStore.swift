@@ -324,6 +324,10 @@ final class TasksStore {
     /// [13-5] Forgotten at sign-out or a switch: an answer still on its way neither writes tasks.json again nor resets
     /// the phone's due reminders to this account's tasks.
     @ObservationIgnored private var closed = false
+    /// [tasks-projects] Owner 2026-12-13: "the tasks flash and vanish". A read that left before a change landed answers
+    /// without it; what lands later keeps its place: `readGeneration` when a task here was answered for / the lists were saved.
+    @ObservationIgnored private var addedAt: [String: Int] = [:]
+    @ObservationIgnored private var sectionsSavedAt = -1
 
     /// Periodic refresh cadence while a Tasks surface is visible and the app is active (#509).
     /// `GET /tasks?since=<rev>` returns a 28-byte `unchanged` response when nothing moved.
@@ -757,11 +761,12 @@ final class TasksStore {
                     else { self.goalPagesAsked = false }
                 }
             }
-            if !sectionsWriting && !hasPendingSections {
+            // [tasks-projects] A read that left before the lists were saved never takes them (or a link) back.
+            if !sectionsWriting && !hasPendingSections && generation > sectionsSavedAt {
                 sections = answer.sections ?? []
                 sectionsSupported = answer.sections != nil
             }
-            adopt(fresh, rev: answer.rev, settings: answer.settings)
+            adopt(fresh, rev: answer.rev, settings: answer.settings, generation: generation)
         } catch {
             guard generation == readGeneration else { return }
             if let http = error as? HTTPError, PagesREST.isUnknownRoute(http) {
@@ -776,14 +781,16 @@ final class TasksStore {
 
     /// A read's list, keeping tasks that have a write on its way and ones added here and not yet answered,
     /// and never resurrecting tasks whose delete is in flight or queued offline.
-    private func adopt(_ fresh: [TodoTask], rev: Int, settings: TodoSettings?) {
+    private func adopt(_ fresh: [TodoTask], rev: Int, settings: TodoSettings?, generation: Int = .max) {
         let suppressedDeletes = deleting.union(pendingDeletedIDs)
         let pendingIDs = pendingTaskIDs
         var next = fresh.filter { !suppressedDeletes.contains($0.id) }
         let places = Dictionary(next.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
         for local in tasks {
             guard !suppressedDeletes.contains(local.id) else { continue }
-            let inHand = inFlight[local.id] != nil || TodoIDs.isLocal(local.id) || pendingIDs.contains(local.id)
+            // [tasks-projects] Answered for after this read left: it could not have had it.
+            let late = addedAt[local.id].map { $0 >= generation } ?? false
+            let inHand = inFlight[local.id] != nil || TodoIDs.isLocal(local.id) || pendingIDs.contains(local.id) || late
             if let at = places[local.id] {
                 // [tasks-first] A read that left before a change landed carries the task as it was (an older rev): it
                 // never takes the change back.
@@ -793,6 +800,7 @@ final class TasksStore {
             }
         }
         tasks = next
+        addedAt = addedAt.filter { $0.value >= generation }
         self.rev = rev
         if let settings { self.settings = settings }
         hasList = true
@@ -941,6 +949,7 @@ final class TasksStore {
             guard !closed else { return nil }
             tasks.removeAll { $0.id == localID }
             put(made)
+            addedAt[made.id] = readGeneration
             save()
             changed()
             reconcilePrep(TodoEdits.prepBots(before: nil, after: made, fields: nil))
@@ -1494,6 +1503,7 @@ final class TasksStore {
             let saved = try await api.saveSections(next)
             guard !closed else { return nil }
             sections = saved
+            sectionsSavedAt = readGeneration
             save()
             changed()
             Task { [weak self] in await self?.refresh(force: true) }

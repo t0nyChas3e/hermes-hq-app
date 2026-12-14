@@ -1,0 +1,371 @@
+{
+ "createAnswer": {
+  "alert": null,
+  "bot": null,
+  "chat": {},
+  "choices": [],
+  "created_at": "2026-12-13T22:21:48.087549Z",
+  "created_by": "you",
+  "done_at": null,
+  "due": null,
+  "edited": false,
+  "goal": null,
+  "id": "16e30f0fe474475d8e404d199194feea",
+  "log": [],
+  "made": [],
+  "milestone": null,
+  "next_check": "",
+  "notes": "",
+  "offer": null,
+  "page_at": "",
+  "position": 1797200508.08783,
+  "prep": false,
+  "priority": 0,
+  "repeat": null,
+  "rev": 1,
+  "section": "1da143f8f4a147a7b8731bfc29248dd6",
+  "source": {
+   "kind": "app"
+  },
+  "starts": null,
+  "status": "open",
+  "status_note": "",
+  "steps": [],
+  "suggested_for_title": null,
+  "suggested_title": null,
+  "tags": [],
+  "title": "Write the intro",
+  "updated_at": "2026-12-13T22:21:48.087549Z",
+  "watch": "",
+  "who": "me"
+ },
+ "createRequest": {
+  "section": "1da143f8f4a147a7b8731bfc29248dd6",
+  "title": "Write the intro",
+  "who": "me"
+ },
+ "empty": {
+  "fields": true,
+  "files": true,
+  "goal_bots": true,
+  "goals": [],
+  "ideas": 0,
+  "lists": true,
+  "offers": [],
+  "pages": true,
+  "project_links": true,
+  "rev": 0,
+  "sections": [],
+  "settings": {
+   "capture": "ask",
+   "enabled": true,
+   "goals": true,
+   "group": "smart",
+   "ideas": false,
+   "ideas_at": "07:30",
+   "ideas_bot": "default",
+   "ideas_bots": [],
+   "ideas_max": 3,
+   "ideas_note": "",
+   "ideas_sources": {
+    "chat_bots": [],
+    "chats": true,
+    "connectors": [],
+    "files": false,
+    "memory": true,
+    "web": false
+   },
+   "prep_every_hours": 3,
+   "prep_per_day": 6,
+   "quiet_end": "08:00",
+   "quiet_start": "22:00",
+   "sort": "smart"
+  },
+  "tasks": []
+ },
+ "linked": {
+  "fields": true,
+  "files": true,
+  "goal_bots": true,
+  "goals": [],
+  "ideas": 0,
+  "lists": true,
+  "offers": [],
+  "pages": true,
+  "project_links": true,
+  "rev": 2,
+  "sections": [
+   {
+    "color": "blue",
+    "icon": "hammer",
+    "id": "1da143f8f4a147a7b8731bfc29248dd6",
+    "name": "Demo",
+    "project": {
+     "key": "/Users/me/Projects/demo",
+     "label": "Demo"
+    }
+   }
+  ],
+  "settings": {
+   "capture": "ask",
+   "enabled": true,
+   "goals": true,
+   "group": "smart",
+   "ideas": false,
+   "ideas_at": "07:30",
+   "ideas_bot": "default",
+   "ideas_bots": [],
+   "ideas_max": 3,
+   "ideas_note": "",
+   "ideas_sources": {
+    "chat_bots": [],
+    "chats": true,
+    "connectors": [],
+    "files": false,
+    "memory": true,
+    "web": false
+   },
+   "prep_every_hours": 3,
+   "prep_per_day": 6,
+   "quiet_end": "08:00",
+   "quiet_start": "22:00",
+   "sort": "smart"
+  },
+  "tasks": [
+   {
+    "alert": null,
+    "bot": null,
+    "chat": {},
+    "choices": [],
+    "created_at": "2026-12-13T22:21:48.087549Z",
+    "created_by": "you",
+    "done_at": null,
+    "due": null,
+    "edited": false,
+    "goal": null,
+    "id": "16e30f0fe474475d8e404d199194feea",
+    "log": [],
+    "made": [],
+    "milestone": null,
+    "next_check": "",
+    "notes": "",
+    "offer": null,
+    "page_at": "",
+    "position": 1797200508.08783,
+    "prep": false,
+    "priority": 0,
+    "repeat": null,
+    "rev": 1,
+    "section": "1da143f8f4a147a7b8731bfc29248dd6",
+    "source": {
+     "kind": "app"
+    },
+    "starts": null,
+    "status": "open",
+    "status_note": "",
+    "steps": [],
+    "suggested_for_title": null,
+    "suggested_title": null,
+    "tags": [],
+    "title": "Write the intro",
+    "updated_at": "2026-12-13T22:21:48.087549Z",
+    "watch": "",
+    "who": "me"
+   }
+  ]
+ },
+ "linkedWithoutTask": {
+  "fields": true,
+  "files": true,
+  "goal_bots": true,
+  "goals": [],
+  "ideas": 0,
+  "lists": true,
+  "offers": [],
+  "pages": true,
+  "project_links": true,
+  "rev": 1,
+  "sections": [
+   {
+    "color": "blue",
+    "icon": "hammer",
+    "id": "1da143f8f4a147a7b8731bfc29248dd6",
+    "name": "Demo",
+    "project": {
+     "key": "/Users/me/Projects/demo",
+     "label": "Demo"
+    }
+   }
+  ],
+  "settings": {
+   "capture": "ask",
+   "enabled": true,
+   "goals": true,
+   "group": "smart",
+   "ideas": false,
+   "ideas_at": "07:30",
+   "ideas_bot": "default",
+   "ideas_bots": [],
+   "ideas_max": 3,
+   "ideas_note": "",
+   "ideas_sources": {
+    "chat_bots": [],
+    "chats": true,
+    "connectors": [],
+    "files": false,
+    "memory": true,
+    "web": false
+   },
+   "prep_every_hours": 3,
+   "prep_per_day": 6,
+   "quiet_end": "08:00",
+   "quiet_start": "22:00",
+   "sort": "smart"
+  },
+  "tasks": []
+ },
+ "putAnswer": {
+  "rev": 1,
+  "sections": [
+   {
+    "color": "blue",
+    "icon": "hammer",
+    "id": "1da143f8f4a147a7b8731bfc29248dd6",
+    "name": "Demo",
+    "project": {
+     "key": "/Users/me/Projects/demo",
+     "label": "Demo"
+    }
+   }
+  ]
+ },
+ "putRequest": {
+  "sections": [
+   {
+    "adds": "auto",
+    "bot": "",
+    "color": "blue",
+    "icon": "hammer",
+    "id": "",
+    "name": "Demo",
+    "project": {
+     "key": "/Users/me/Projects/demo",
+     "label": "Demo"
+    },
+    "today": true
+   }
+  ]
+ },
+ "unlinkAnswer": {
+  "rev": 3,
+  "sections": [
+   {
+    "color": "blue",
+    "icon": "hammer",
+    "id": "1da143f8f4a147a7b8731bfc29248dd6",
+    "name": "Demo"
+   }
+  ]
+ },
+ "unlinkRequest": {
+  "sections": [
+   {
+    "adds": "auto",
+    "bot": "",
+    "color": "blue",
+    "icon": "hammer",
+    "id": "1da143f8f4a147a7b8731bfc29248dd6",
+    "name": "Demo",
+    "project": null,
+    "today": true
+   }
+  ]
+ },
+ "unlinked": {
+  "fields": true,
+  "files": true,
+  "goal_bots": true,
+  "goals": [],
+  "ideas": 0,
+  "lists": true,
+  "offers": [],
+  "pages": true,
+  "project_links": true,
+  "rev": 3,
+  "sections": [
+   {
+    "color": "blue",
+    "icon": "hammer",
+    "id": "1da143f8f4a147a7b8731bfc29248dd6",
+    "name": "Demo"
+   }
+  ],
+  "settings": {
+   "capture": "ask",
+   "enabled": true,
+   "goals": true,
+   "group": "smart",
+   "ideas": false,
+   "ideas_at": "07:30",
+   "ideas_bot": "default",
+   "ideas_bots": [],
+   "ideas_max": 3,
+   "ideas_note": "",
+   "ideas_sources": {
+    "chat_bots": [],
+    "chats": true,
+    "connectors": [],
+    "files": false,
+    "memory": true,
+    "web": false
+   },
+   "prep_every_hours": 3,
+   "prep_per_day": 6,
+   "quiet_end": "08:00",
+   "quiet_start": "22:00",
+   "sort": "smart"
+  },
+  "tasks": [
+   {
+    "alert": null,
+    "bot": null,
+    "chat": {},
+    "choices": [],
+    "created_at": "2026-12-13T22:21:48.087549Z",
+    "created_by": "you",
+    "done_at": null,
+    "due": null,
+    "edited": false,
+    "goal": null,
+    "id": "16e30f0fe474475d8e404d199194feea",
+    "log": [],
+    "made": [],
+    "milestone": null,
+    "next_check": "",
+    "notes": "",
+    "offer": null,
+    "page_at": "",
+    "position": 1797200508.08783,
+    "prep": false,
+    "priority": 0,
+    "repeat": null,
+    "rev": 1,
+    "section": "1da143f8f4a147a7b8731bfc29248dd6",
+    "source": {
+     "kind": "app"
+    },
+    "starts": null,
+    "status": "open",
+    "status_note": "",
+    "steps": [],
+    "suggested_for_title": null,
+    "suggested_title": null,
+    "tags": [],
+    "title": "Write the intro",
+    "updated_at": "2026-12-13T22:21:48.087549Z",
+    "watch": "",
+    "who": "me"
+   }
+  ]
+ }
+}
