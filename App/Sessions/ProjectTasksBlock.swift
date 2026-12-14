@@ -148,6 +148,9 @@ final class ProjectTasksBlock {
         block = nil
         defer { signs = Dictionary(uniqueKeysWithValues: allKeys.map { ($0, sign($0)) }) }
         guard let key = pageKey, key != SessionProjects.homeKey, let (store, context) = Self.tasksStore() else { return [] }
+        // [tasks-projects] Owner 2026-12-13: "Hidden removes the block; the Filter menu brings it back."
+        let view = sessions?.projectTaskView(key) ?? .standard
+        guard !view.hidden else { return [] }
         if readFor != ObjectIdentifier(store) {
             readFor = ObjectIdentifier(store)
             Task { await store.refresh() }
@@ -175,9 +178,9 @@ final class ProjectTasksBlock {
             UserDefaults.standard.set(Array(linkedMemory.union([key])), forKey: Self.linkedKey(context.account))
         }
         let open = list.map { ProjectTasks.openTasks(in: $0.id, of: store.tasks) } ?? []
-        let shown = ProjectTasks.rows(open, chip: wanted)
-        let narrowed = wanted == nil ? open.count : open.filter { ProjectTaskState($0) == wanted }.count
         let now = Date()
+        let shown = ProjectTasks.rows(open, view: view, chip: wanted, now: now)
+        let narrowed = wanted == nil ? open.count : open.filter { ProjectTaskState($0) == wanted }.count
         let heads = Dictionary(context.bots.map { ($0.id, $0.head) }, uniquingKeysWith: { first, _ in first })
         let name: (String?) -> String = { [bots = context.bots] in PagesNames.botName($0 ?? "default", bots: bots) }
         let rows = shown.map { task -> TodoRowModel in
@@ -186,16 +189,16 @@ final class ProjectTasksBlock {
             row.prState = prState(of: task, projectKey: key, sessions: sessions, account: context.account)   // [tasks-projects]
             return row
         }
-        let done = list.map { list in store.tasks.filter { $0.section == list.id && $0.isDone }.count } ?? 0
-        let all = list != nil && (open.count > shown.count || (wanted == nil && done > 0))
+        // [tasks-projects] Owner 2026-12-13: "All Tasks stays visible in every filter state."
+        let all = list != nil
         let needsYou = open.contains { ProjectTaskState($0) == .question }
         // [tasks-projects] Owner 2026-12-13: "per project, not a global sheet". The one question, on this page only.
         let prompt = list == nil && wanted == nil ? ProjectTaskLinks.prompt(forProject: key, store: store, context: context) : nil
         let label = ProjectTaskLinks.entries().first { $0.key == key }?.label ?? ""
         block = Block(key: key, listID: list?.id, heading: ProjectTasks.heading(open: narrowed),
                       folded: isFolded(key, account: context.account) && !needsYou, rows: rows,
-                      note: shown.isEmpty && prompt == nil ? ProjectTasks.emptyWords(chip: wanted) : nil,
-                      allWords: all ? "All Tasks, \(open.count)" : nil, failed: false,
+                      note: shown.isEmpty && prompt == nil ? (open.isEmpty ? ProjectTasks.emptyWords(chip: wanted) : ProjectTasks.emptyWords(view: view, chip: wanted)) : nil,
+                      allWords: all ? ProjectTasks.allTasksWords(open: open.count) : nil, failed: false,
                       canAdd: context.canWrite, prompt: prompt, label: label)
         return allKeys
     }

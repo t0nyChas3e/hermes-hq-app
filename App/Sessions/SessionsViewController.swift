@@ -3095,6 +3095,13 @@ extension SessionsViewController {
     }
 
     private func filterElements(_ state: SessionFilterState) -> [UIMenuElement] {
+        let base = baseFilterElements(state)
+        // [tasks-projects] The project page's own Tasks section, first.
+        guard let tasks = projectTasks.filterMenu(pageKey: projectPageKey, sessions: store, changed: { [weak self] in self?.reload(animated: true) }) else { return base }
+        return [tasks] + base
+    }
+
+    private func baseFilterElements(_ state: SessionFilterState) -> [UIMenuElement] {
         let elements = SessionFilterMenu.elements(SessionFilterMenuModel.nodes(state, end: menuEnd)) { [weak self] action, item in
             self?.perform(action, item)
         }

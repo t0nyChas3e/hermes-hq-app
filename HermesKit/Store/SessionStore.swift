@@ -128,6 +128,8 @@ nonisolated struct SessionsDeviceState: Codable, Sendable, Hashable {
     var projectLooks: [String: ProjectLook] = [:]
     /// [project-branch-rows] Coding projects whose rows start with the chat's branch (key → on).
     var projectBranchRows: [String: Bool] = [:]
+    /// [tasks-projects] Each project page's Tasks block Filter and Sort (key → `ProjectTaskView.raw`); absent: the defaults.
+    var projectTaskViews: [String: String] = [:]
     /// [openclaw-from] Chats this device forked (new key → the chat it came from), for gateways whose rows don't say.
     var openClawForkParents: [String: String] = [:]
 
@@ -139,7 +141,7 @@ nonisolated struct SessionsDeviceState: Codable, Sendable, Hashable {
         case chatOrder, projectOrder, projectPillOrder, botGroupOrder, favoriteProjects, openGroups, archivedProjects, botFolders
         case botConfigFolders, projectBots, codingProjects, projectPinsLocal, projectPins, projectSorts
         case botChatShortcuts, botThreads
-        case projectKeep, projectAutoDone, projectNotify, projectNewChat, projectLooks, projectBranchRows
+        case projectKeep, projectAutoDone, projectNotify, projectNewChat, projectLooks, projectBranchRows, projectTaskViews
         case openClawForkParents
     }
 
@@ -176,6 +178,7 @@ nonisolated struct SessionsDeviceState: Codable, Sendable, Hashable {
         projectNewChat = (try? c.decodeIfPresent([String: ProjectNewChat].self, forKey: .projectNewChat)) ?? [:]
         projectLooks = (try? c.decodeIfPresent([String: ProjectLook].self, forKey: .projectLooks)) ?? [:]
         projectBranchRows = (try? c.decodeIfPresent([String: Bool].self, forKey: .projectBranchRows)) ?? [:]
+        projectTaskViews = (try? c.decodeIfPresent([String: String].self, forKey: .projectTaskViews)) ?? [:]
         openClawForkParents = (try? c.decodeIfPresent([String: String].self, forKey: .openClawForkParents)) ?? [:]
     }
 }

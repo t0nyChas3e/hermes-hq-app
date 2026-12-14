@@ -32,6 +32,7 @@ extension SessionStore: GatewaySynced {
             "projectNewChat": .object(device.projectNewChat.mapValues(\.json)),                      // [project-new-chat-model]
             "projectLooks": .object(device.projectLooks.mapValues(\.json)),                          // [project-look]
             "projectBranchRows": .object(device.projectBranchRows.mapValues { .bool($0) }),          // [project-branch-rows]
+            "projectTaskViews": .object(device.projectTaskViews.mapValues { .string($0) }),          // [tasks-projects]
             "colors": .object(device.colors.mapValues { .number(Double($0)) }),
             "sortBy": .string(view.sortBy.rawValue),
             "groupBy": .string(view.groupBy.rawValue),
@@ -96,6 +97,9 @@ extension SessionStore: GatewaySynced {
             }
             for (key, raw) in value["projectBranchRows"]?.object ?? [:] where device.projectBranchRows[key] == nil {
                 if let on = raw.bool { device.projectBranchRows[key] = on }
+            }
+            for (key, raw) in value["projectTaskViews"]?.object ?? [:] where device.projectTaskViews[key] == nil {
+                if let view = raw.string { device.projectTaskViews[key] = view }   // [tasks-projects]
             }
         } else {
             device.chatOrder = joined(strings("chatOrder"), device.chatOrder)
@@ -166,6 +170,13 @@ extension SessionStore: GatewaySynced {
                 var chosen = merge == .firstContact ? device.projectBranchRows : [:]
                 for (key, raw) in remote { if let on = raw.bool { chosen[key] = on } }
                 device.projectBranchRows = chosen
+            }
+            // [tasks-projects] A gateway copy written before this had no such part: the device keeps its own. A project
+            // set back to the defaults is kept as an empty string, so the change reaches the other devices.
+            if let remote = value["projectTaskViews"]?.object {
+                var chosen = merge == .firstContact ? device.projectTaskViews : [:]
+                for (key, raw) in remote { if let view = raw.string { chosen[key] = view } }
+                device.projectTaskViews = chosen
             }
             var prefs = view
             if let raw = value["sortBy"]?.string, let sort = SessionSortBy(rawValue: raw) { prefs.sortBy = sort }

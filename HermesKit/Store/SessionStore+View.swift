@@ -330,6 +330,17 @@ extension SessionStore {
         onChange?()
     }
 
+    /// [tasks-projects] A project page's Tasks block: what it shows, in what order, for whom. Synced with the other project prefs.
+    func projectTaskView(_ key: String) -> ProjectTaskView { ProjectTaskView(raw: device.projectTaskViews[key]) }
+
+    func setProjectTaskView(_ key: String, _ view: ProjectTaskView) {
+        guard projectTaskView(key) != view else { return }
+        device.projectTaskViews[key] = view.raw   // "" (the defaults) is kept so sync carries going back
+        AppLog.trace("sessions", "project tasks view \(view.show.rawValue)/\(view.sort.rawValue)")
+        persistState()
+        onChange?()
+    }
+
     /// [project-new-chat-model] The models a bot can start a chat with (`GET /api/model/options?explicit_only=1&profile=`,
     /// the list the Jobs editor offers): signed-in providers that list models.
     func projectModelProviders(profile: String) async throws -> [JobModelProvider] {
@@ -374,7 +385,7 @@ extension SessionStore {
     /// [project-settings] UI tests: every project's settings from their defaults (its pins and Sort too).
     func resetProjectSettings() {
         device.projectKeep = [:]; device.projectAutoDone = [:]; device.projectNotify = [:]; device.projectNewChat = [:]
-        device.projectLooks = [:]; device.projectBranchRows = [:]
+        device.projectLooks = [:]; device.projectBranchRows = [:]; device.projectTaskViews = [:]
         device.projectPinsLocal = [:]; device.projectPins = [:]; device.projectSorts = [:]
         persistState()
     }
