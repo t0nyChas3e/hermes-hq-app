@@ -32,6 +32,7 @@ struct ProjectTaskRowActions {
     var open: () -> Void
     var work: () -> Void
     var snooze: (ProjectTaskSnooze) -> Void
+    var delete: () -> Void
 }
 
 extension ProjectTasksBlock {
@@ -196,7 +197,8 @@ extension ProjectTasksBlock {
 
     func actions(for id: String) -> ProjectTaskRowActions {
         ProjectTaskRowActions(tick: { [weak self] in self?.tick(id) }, open: { [weak self] in self?.open(id) },
-                              work: { [weak self] in self?.workOnIt(id) }, snooze: { [weak self] in self?.snooze(id, $0) })
+                              work: { [weak self] in self?.workOnIt(id) }, snooze: { [weak self] in self?.snooze(id, $0) },
+                              delete: { [weak self] in self?.confirmDelete(id) })
     }
 
     private func snoozeMenu(_ id: String) -> UIMenu {
@@ -206,49 +208,110 @@ extension ProjectTasksBlock {
                })
     }
 
-    /// The row's menu (long press, right click): open, Work on It, Mark Done, Snooze.
+    /// The row's menu (long press, right click) and its swipe's More: the same actions as the swipes and the Mac's hover buttons.
     func contextMenu(for key: String) -> UIContextMenuConfiguration? {
-        guard let id = Self.taskID(rowKey: key), let (store, context) = Self.tasksStore(), store.task(id) != nil else { return nil }
-        return UIContextMenuConfiguration(identifier: key as NSString, previewProvider: nil) { [weak self] _ in
-            guard let self else { return nil }
-            var main: [UIMenuElement] = [UIAction(title: "Open Task", image: UIImage(systemName: "arrow.up.forward.square")) { [weak self] _ in self?.open(id) }]
-            if context.canWrite {
-                main.append(UIAction(title: "Work on It", image: UIImage(systemName: "bolt")) { [weak self] _ in self?.workOnIt(id) })
-            }
-            var more: [UIMenuElement] = []
-            if context.canWrite {
-                more.append(UIAction(title: "Mark Done", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.tick(id) })
-                more.append(self.snoozeMenu(id))
-            }
-            return UIMenu(children: [UIMenu(options: .displayInline, children: main), UIMenu(options: .displayInline, children: more)])
-        }
+        guard let id = Self.taskID(rowKey: key), let (store, _) = Self.tasksStore(), store.task(id) != nil else { return nil }
+        return UIContextMenuConfiguration(identifier: key as NSString, previewProvider: nil) { [weak self] _ in self?.menu(for: id) }
     }
 
-    /// Swipe in from the leading edge: Done (a full swipe ticks it off, with Undo).
+    /// Work on It and Mark Done first (what the swipes do), then Open, Snooze and Delete.
+    func menu(for id: String) -> UIMenu? {
+        guard let (_, context) = Self.tasksStore() else { return nil }
+        var main: [UIMenuElement] = []
+        if context.canWrite {
+            main.append(UIAction(title: "Work on It", image: UIImage(systemName: "bolt")) { [weak self] _ in self?.workOnIt(id) })
+            main.append(UIAction(title: "Mark Done", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.tick(id) })
+        }
+        main.append(UIAction(title: "Open Task", image: UIImage(systemName: "arrow.up.forward.square")) { [weak self] _ in self?.open(id) })
+        var more: [UIMenuElement] = []
+        if context.canWrite {
+            more.append(snoozeMenu(id))
+            more.append(UIAction(title: "Delete Task", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                self?.confirmDelete(id)
+            })
+        }
+        return UIMenu(children: [UIMenu(options: .displayInline, children: main), UIMenu(options: .displayInline, children: more)])
+    }
+
+    /// Delete asks first (as the Tasks page does): a swipe or a click never deletes by itself.
+    func confirmDelete(_ id: String) {
+        guard let host, let (store, _) = Self.tasksStore(), let task = store.task(id) else { return }
+        let sheet = UIAlertController(title: "Delete “\(task.title)”?", message: "This can’t be undone.", preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "Delete Task", style: .destructive) { _ in
+            Task { if await store.delete(id) { PagesHaptics.success() } else { PagesHaptics.error() } }
+        })
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            let cell = host.cell(forKey: Self.rowKey(id))
+            popover.sourceView = cell ?? host.view
+            popover.sourceRect = cell?.bounds ?? CGRect(x: host.view.bounds.midX, y: host.view.bounds.midY, width: 1, height: 1)
+        }
+        host.present(sheet, animated: true)
+    }
+
+    /// More, from the swipe: the row's menu hangs off the row as chat rows' does (a sheet where the row is gone).
+    private func openMore(_ id: String) {
+        guard let menu = menu(for: id) else { return }
+        if RowMoreMenu.open(menu, from: host?.cell(forKey: Self.rowKey(id))) { return }
+        guard let host else { return }
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        for case let section as UIMenu in menu.children {
+            for case let action as UIAction in section.children {
+                sheet.addAction(UIAlertAction(title: action.title, style: action.attributes.contains(.destructive) ? .destructive : .default) { _ in
+                    action.performWithSender(nil, target: nil)
+                })
+            }
+            for case let sub as UIMenu in section.children where sub.title == "Snooze" {
+                for case let choice as UIAction in sub.children {
+                    sheet.addAction(UIAlertAction(title: "Snooze: \(choice.title)", style: .default) { _ in choice.performWithSender(nil, target: nil) })
+                }
+            }
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = host.view
+            popover.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.midY, width: 1, height: 1)
+        }
+        host.present(sheet, animated: true)
+    }
+
+    /// Swipe right, as a chat row's leading swipe is the row's own verb: Work on It (a full swipe does it too).
     func leadingSwipe(for key: String) -> UISwipeActionsConfiguration? {
         guard let id = Self.taskID(rowKey: key), let (_, context) = Self.tasksStore(), context.canWrite else { return nil }
-        let done = UIContextualAction(style: .normal, title: "Done") { [weak self] _, _, finish in
-            self?.tick(id)
-            finish(true)
-        }
-        done.image = UIImage(systemName: "checkmark")
-        done.backgroundColor = .systemGreen
-        let config = UISwipeActionsConfiguration(actions: [done])
-        config.performsFirstActionWithFullSwipe = true
-        return config
-    }
-
-    /// Swipe in from the trailing edge: Work on It.
-    func trailingSwipe(for key: String) -> UISwipeActionsConfiguration? {
-        guard let id = Self.taskID(rowKey: key), let (_, context) = Self.tasksStore(), context.canWrite else { return nil }
         let work = UIContextualAction(style: .normal, title: "Work on It") { [weak self] _, _, finish in
-            self?.workOnIt(id)
             finish(true)
+            self?.workOnIt(id)
         }
         work.image = UIImage(systemName: "bolt.fill")
         work.backgroundColor = HQPalette.tint
         let config = UISwipeActionsConfiguration(actions: [work])
-        config.performsFirstActionWithFullSwipe = false
+        config.performsFirstActionWithFullSwipe = true
+        return config
+    }
+
+    /// Swipe left, as a chat row's: Done (outermost; a full swipe does it, with Undo), Delete, More.
+    func trailingSwipe(for key: String) -> UISwipeActionsConfiguration? {
+        guard let id = Self.taskID(rowKey: key), let (_, context) = Self.tasksStore(), context.canWrite else { return nil }
+        let done = UIContextualAction(style: .normal, title: "Done") { [weak self] _, _, finish in
+            finish(true)
+            self?.tick(id)
+        }
+        done.image = UIImage(systemName: "checkmark")
+        done.backgroundColor = .systemGreen
+        let delete = UIContextualAction(style: .normal, title: "Delete") { [weak self] _, _, finish in
+            finish(true)
+            RowMoreMenu.afterSwipe { self?.confirmDelete(id) }
+        }
+        delete.image = UIImage(systemName: "trash.fill")
+        delete.backgroundColor = .systemRed
+        let more = UIContextualAction(style: .normal, title: "More") { [weak self] _, _, finish in
+            finish(true)
+            RowMoreMenu.afterSwipe { self?.openMore(id) }
+        }
+        more.image = UIImage(systemName: "ellipsis.circle.fill")
+        more.backgroundColor = .systemGray
+        let config = UISwipeActionsConfiguration(actions: [done, delete, more])
+        config.performsFirstActionWithFullSwipe = true
         return config
     }
 
@@ -310,7 +373,7 @@ struct ProjectTaskRowView: View {
     }
 }
 
-/// ✓, Snooze and ⋯: what a task's row offers under the Mac's pointer.
+/// ✓, Work on It, Snooze and ⋯: what a task's row offers under the Mac's pointer.
 struct ProjectTaskHoverBar: View {
     var actions: ProjectTaskRowActions
 
@@ -321,6 +384,11 @@ struct ProjectTaskHoverBar: View {
                 .help("Mark Done")
                 .accessibilityLabel("Mark Done")
                 .accessibilityIdentifier("task-row.hover.done")
+            Button(action: actions.work) { glyph("bolt") }
+                .buttonStyle(.plain)
+                .help("Work on It")
+                .accessibilityLabel("Work on It")
+                .accessibilityIdentifier("task-row.hover.work")
             Menu {
                 ForEach(ProjectTaskSnooze.allCases, id: \.self) { choice in
                     Button(choice.title, systemImage: choice.symbol) { actions.snooze(choice) }
@@ -333,8 +401,8 @@ struct ProjectTaskHoverBar: View {
                 .accessibilityIdentifier("task-row.hover.snooze")
             Menu {
                 Button("Open Task", systemImage: "arrow.up.forward.square", action: actions.open)
-                Button("Work on It", systemImage: "bolt", action: actions.work)
-                Button("Mark Done", systemImage: "checkmark.circle", action: actions.tick)
+                Divider()
+                Button("Delete Task", systemImage: "trash", role: .destructive, action: actions.delete)
             } label: { glyph("ellipsis") }
                 .menuIndicator(.hidden)
                 .buttonStyle(.plain)
