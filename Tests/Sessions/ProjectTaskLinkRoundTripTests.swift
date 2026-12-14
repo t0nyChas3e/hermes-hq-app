@@ -94,6 +94,25 @@ nonisolated final class LinkGateway: Sendable {
         #expect(store.projectLinksSupported)
     }
 
+    @Test func newTaskOnAProjectWithNoListMakesItLinkedAndAsksNothing() async throws {
+        // L4: ＋ New Task on a project with no list → .make (no question), the list is named after the project and linked in the
+        // same write, the task is filed in it; the second ＋ then just uses it.
+        let (store, client) = store(LinkGateway())
+        await store.refresh()
+        #expect(ProjectTasks.addPlan(key: Self.root, label: "Demo", in: store.sections) == .make)
+        let draft = ProjectTasks.newList(id: TodoIDs.local(), label: "Demo", look: ProjectLook(), in: store.sections)
+        let saved = try #require(await store.saveSections(ProjectTasks.linking(draft.id, to: TodoProjectLink(key: Self.root, label: "Demo"), in: store.sections + [draft])))
+        let list = try #require(ProjectTasks.list(forProject: Self.root, in: saved))
+        #expect(list.name == "Demo")
+        let made = await store.add(["title": .string("Write the intro"), "who": .string("me"), "section": .string(list.id)])
+        #expect(made?.section == list.id)
+        #expect(client.log.filter { $0.method == "PUT" }.count == 1)   // one write made and linked it
+        #expect(ProjectTasks.addPlan(key: Self.root, label: "Demo", in: store.sections) == .use(list))
+        // A same-name list nobody holds is asked about instead of a second one being made.
+        let same = [TodoUserSection(id: "x", name: "demo")]
+        #expect(ProjectTasks.addPlan(key: Self.root, label: "Demo", in: same) == .ask(same[0]))
+    }
+
     @Test func aSlowReadThatLeftBeforeTheTaskWasAddedNeverTakesItBack() async throws {
         // L5: a read that left before the add landed answers after it: the block must not lose the list or the task.
         let gateway = LinkGateway()
