@@ -3165,55 +3165,59 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         guard let id = taskID(at: path), let task = store.task(id) else { return nil }
         let stale = isStale(path)
         return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil) { [weak self] _ in
-            guard let self else { return nil }
-            let keep = UIAction(title: "Keep", image: UIImage(systemName: "pin")) { [weak self] _ in self?.keep(id) }
-            // [goals] Add to Goal, beside Move To (docs/goals.md "A task in a goal").
-            let goalRow: [UIMenuElement] = GoalChoices.menu(for: id, store: self.store) { [weak self] goal in self?.openGoal(goal) }.map { [$0] } ?? []
-            let schedule = UIMenu(title: "Schedule",
-                                  image: UIImage(systemName: "calendar"), children: self.scheduleChoices(for: [id]))
-            schedule.accessibilityValue = task.due.flatMap { _ in TodoWords.dueTile(task, now: Date()) }
-            var triage: [UIMenuElement] = [schedule]
-            if self.store.fieldsSupported {
-                let priority = UIMenu(title: "Priority",
-                                      image: UIImage(systemName: "flag"), children: self.priorityChoices(for: [id]))
-                priority.accessibilityValue = task.priority > 0 ? TodoViews.priorityWord(task.priority) : nil
-                triage.append(priority)
-            }
-            let assignItems = self.assignChoices(for: task)
-            if !assignItems.isEmpty {
-                let assign = UIMenu(title: "Assign",
-                                    image: UIImage(systemName: "person.2"), children: assignItems)
-                assign.accessibilityValue = TodoViews.who(task, botName: self.botName)
-                triage.append(assign)
-            }
-            let moveTo = UIMenu(title: "Move To",
-                                image: UIImage(systemName: "folder"), children: self.moveChoices(for: [id]))
-            moveTo.accessibilityValue = self.listName(task.section)
-            triage.append(moveTo)
-            triage += goalRow
-            return UIMenu(children: [
-                UIMenu(options: .displayInline, children: (stale ? [keep] : []) + [
-                    UIAction(title: "Open Task", image: UIImage(systemName: "arrow.up.forward.square")) { [weak self] _ in self?.openTask(id) },
-                    UIAction(title: task.isDone ? "Mark Not Done" : "Mark Done",
-                             image: UIImage(systemName: task.isDone ? "circle" : "checkmark.circle")) { [weak self] _ in self?.toggleDone(id) },
-                ]),
-                UIMenu(options: .displayInline, children: triage),
-                UIMenu(options: .displayInline, children: [
-                    UIAction(title: "Duplicate", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
-                        self?.duplicateTask(id)
-                    },
-                    UIAction(title: "Select", image: UIImage(systemName: "checkmark.circle.badge.plus")) { [weak self] _ in
-                        guard let self else { return }
-                        self.setSelecting(true)
-                        self.togglePicked(id)
-                    },
-                ]),
-                UIAction(title: "Delete…", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
-                    guard let self else { return }
-                    self.confirmDelete(id, source: self.dataSource.indexPath(for: .task(id)).flatMap { self.collectionView.cellForItem(at: $0) })
-                },
-            ])
+            self?.taskMenu(id, task: task, stale: stale)
         }
+    }
+
+    /// A task row's menu (long press, right click) and its swipe's More: one set of actions.
+    private func taskMenu(_ id: String, task: TodoTask, stale: Bool) -> UIMenu {
+        let keep = UIAction(title: "Keep", image: UIImage(systemName: "pin")) { [weak self] _ in self?.keep(id) }
+        // [goals] Add to Goal, beside Move To (docs/goals.md "A task in a goal").
+        let goalRow: [UIMenuElement] = GoalChoices.menu(for: id, store: self.store) { [weak self] goal in self?.openGoal(goal) }.map { [$0] } ?? []
+        let schedule = UIMenu(title: "Schedule",
+                              image: UIImage(systemName: "calendar"), children: self.scheduleChoices(for: [id]))
+        schedule.accessibilityValue = task.due.flatMap { _ in TodoWords.dueTile(task, now: Date()) }
+        var triage: [UIMenuElement] = [schedule]
+        if self.store.fieldsSupported {
+            let priority = UIMenu(title: "Priority",
+                                  image: UIImage(systemName: "flag"), children: self.priorityChoices(for: [id]))
+            priority.accessibilityValue = task.priority > 0 ? TodoViews.priorityWord(task.priority) : nil
+            triage.append(priority)
+        }
+        let assignItems = self.assignChoices(for: task)
+        if !assignItems.isEmpty {
+            let assign = UIMenu(title: "Assign",
+                                image: UIImage(systemName: "person.2"), children: assignItems)
+            assign.accessibilityValue = TodoViews.who(task, botName: self.botName)
+            triage.append(assign)
+        }
+        let moveTo = UIMenu(title: "Move To",
+                            image: UIImage(systemName: "folder"), children: self.moveChoices(for: [id]))
+        moveTo.accessibilityValue = self.listName(task.section)
+        triage.append(moveTo)
+        triage += goalRow
+        return UIMenu(children: [
+            UIMenu(options: .displayInline, children: (stale ? [keep] : []) + workOnItChoice(id, task: task) + [
+                UIAction(title: "Open Task", image: UIImage(systemName: "arrow.up.forward.square")) { [weak self] _ in self?.openTask(id) },
+                UIAction(title: task.isDone ? "Mark Not Done" : "Mark Done",
+                         image: UIImage(systemName: task.isDone ? "circle" : "checkmark.circle")) { [weak self] _ in self?.toggleDone(id) },
+            ]),
+            UIMenu(options: .displayInline, children: triage),
+            UIMenu(options: .displayInline, children: [
+                UIAction(title: "Duplicate", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
+                    self?.duplicateTask(id)
+                },
+                UIAction(title: "Select", image: UIImage(systemName: "checkmark.circle.badge.plus")) { [weak self] _ in
+                    guard let self else { return }
+                    self.setSelecting(true)
+                    self.togglePicked(id)
+                },
+            ]),
+            UIAction(title: "Delete…", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                guard let self else { return }
+                self.confirmDelete(id, source: self.dataSource.indexPath(for: .task(id)).flatMap { self.collectionView.cellForItem(at: $0) })
+            },
+        ])
     }
 
     /// "Delete “…”?" first, as Jobs and Kanban ask (a delete can't be undone: the task goes for you and your bots).
@@ -3237,17 +3241,19 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         present(sheet, animated: true)
     }
 
+    // [tasks-projects] Owner 2026-12-13: "swipes like the chat rows". Right: Work on It (a full swipe does it). Left: Done
+    // (a full swipe does it, with Undo), Delete (asks first), More (the row's menu): the project page's rows swipe the same.
     private func leadingSwipe(_ path: IndexPath) -> UISwipeActionsConfiguration? {
         guard !selecting else { return nil }
         if let id = ideaID(at: path) { return ideaSwipe(id, leading: true) }
-        guard let id = taskID(at: path), let task = store.task(id) else { return nil }
-        let done = UIContextualAction(style: .normal, title: task.isDone ? "Not Done" : "Done") { [weak self] _, _, finish in
-            self?.toggleDone(id)
+        guard let id = taskID(at: path), let task = store.task(id), !task.isDone, !store.readOnlyGateway else { return nil }
+        let work = UIContextualAction(style: .normal, title: "Work on It") { [weak self] _, _, finish in
             finish(true)
+            self?.workOnIt(id)
         }
-        done.image = UIImage(systemName: task.isDone ? "arrow.uturn.backward" : "checkmark")
-        done.backgroundColor = task.isDone ? HQPalette.tint : .systemGreen
-        let config = UISwipeActionsConfiguration(actions: [done])
+        work.image = UIImage(systemName: "bolt.fill")
+        work.backgroundColor = HQPalette.tint
+        let config = UISwipeActionsConfiguration(actions: [work])
         config.performsFirstActionWithFullSwipe = true
         return config
     }
@@ -3255,38 +3261,78 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
     private func trailingSwipe(_ path: IndexPath) -> UISwipeActionsConfiguration? {
         guard !selecting else { return nil }
         if let id = ideaID(at: path) { return ideaSwipe(id, leading: false) }
-        guard let id = taskID(at: path) else { return nil }
-        let delete = UIContextualAction(style: .destructive, title: "Delete") { [weak self] _, view, finish in
+        guard let id = taskID(at: path), let task = store.task(id) else { return nil }
+        let done = UIContextualAction(style: .normal, title: task.isDone ? "Not Done" : "Done") { [weak self] _, _, finish in
+            self?.toggleDone(id)
+            finish(true)
+        }
+        done.image = UIImage(systemName: task.isDone ? "arrow.uturn.backward" : "checkmark")
+        done.backgroundColor = task.isDone ? HQPalette.tint : .systemGreen
+        let delete = UIContextualAction(style: .normal, title: "Delete") { [weak self] _, view, finish in
             guard let self else { finish(false); return }
-            // A full swipe asks first; it never deletes by itself.
+            // A delete asks first; it never happens by itself.
             self.confirmDelete(id, source: self.collectionView.cellForItem(at: path) ?? view)
-            finish(false)
+            finish(true)
         }
         delete.image = UIImage(systemName: "trash.fill")
-        var actions = [delete]
-        if let task = store.task(id), !task.isDone {
-            let schedule = UIContextualAction(style: .normal, title: "Schedule") { [weak self] _, view, finish in
-                guard let self else { finish(false); return }
-                self.showScheduleSheet(for: id, source: self.collectionView.cellForItem(at: path) ?? view)
-                finish(true)
-            }
-            schedule.image = UIImage(systemName: "calendar")
-            schedule.backgroundColor = HQPalette.tint
-            actions.append(schedule)
+        delete.backgroundColor = .systemRed
+        let more = UIContextualAction(style: .normal, title: "More") { [weak self] _, _, finish in
+            finish(true)
+            RowMoreMenu.afterSwipe { self?.openMore(id, at: path) }
         }
-        if isStale(path) {
-            // "Still Need These?": Keep beside Delete (a full swipe still deletes, as on every row).
-            let keep = UIContextualAction(style: .normal, title: "Keep") { [weak self] _, _, finish in
-                self?.keep(id)
-                finish(true)
-            }
-            keep.image = UIImage(systemName: "pin.fill")
-            keep.backgroundColor = HQPalette.tint
-            actions.append(keep)
-        }
-        let config = UISwipeActionsConfiguration(actions: actions)
+        more.image = UIImage(systemName: "ellipsis.circle.fill")
+        more.backgroundColor = .systemGray
+        let config = UISwipeActionsConfiguration(actions: [done, delete, more])
         config.performsFirstActionWithFullSwipe = true
         return config
+    }
+
+    /// More, from the swipe: the row's menu hangs off the row, as chat rows' does.
+    private func openMore(_ id: String, at path: IndexPath) {
+        guard let task = store.task(id) else { return }
+        let menu = taskMenu(id, task: task, stale: isStale(path))
+        let row = dataSource.indexPath(for: .task(id)).flatMap { collectionView.cellForItem(at: $0) }
+        _ = RowMoreMenu.open(menu, from: row)
+    }
+
+    /// The task's bot, else its list's, else ask; the task goes to that bot, which is asked to start (the Task Page's Assign ›
+    /// By Itself), and its chat opens.
+    private func workOnIt(_ id: String) {
+        guard !store.readOnlyGateway, let task = store.task(id) else { return }
+        PagesHaptics.selection()
+        let ids = context.bots.map(\.id)
+        let list = store.sections.first { $0.id == task.section }
+        switch ProjectTasks.workBot(task: task, list: list, projectBot: nil, bots: ids) {
+        case .bot(let bot): give(id, to: bot)
+        case .ask:
+            let sheet = UIAlertController(title: "Work on It With…", message: nil, preferredStyle: .actionSheet)
+            for bot in PagesNames.scopeChoices(context.bots) {
+                sheet.addAction(UIAlertAction(title: bot.name, style: .default) { [weak self] _ in self?.give(id, to: bot.id) })
+            }
+            sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            if let popover = sheet.popoverPresentationController {
+                popover.sourceView = view
+                popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+            }
+            present(sheet, animated: true)
+        }
+    }
+
+    private func give(_ id: String, to bot: String) {
+        guard let task = store.task(id) else { return }
+        guard ProjectTasks.needsAssign(task, to: bot) else { openTask(id); return }
+        let link = TaskChatLinks.link(task, account: context.account)
+        let asks = task.helper != bot && (link == nil || link?.profile != bot)
+        let model = TodoSheetModel(taskID: id, store: store, context: context)
+        if asks { model.onAssigned = { [weak self] words in self?.openTask(id, asking: words) } }
+        model.assign(task.whoKind == .together ? .together : .bot, bot: bot)
+        if !asks { openTask(id) }
+    }
+
+    /// Work on It, first in the row's menu (an open task, on a gateway that takes writes).
+    private func workOnItChoice(_ id: String, task: TodoTask) -> [UIMenuElement] {
+        guard !task.isDone, !store.readOnlyGateway else { return [] }
+        return [UIAction(title: "Work on It", image: UIImage(systemName: "bolt")) { [weak self] _ in self?.workOnIt(id) }]
     }
 }
 
