@@ -1072,7 +1072,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             let cell: UICollectionViewCell
             if ProjectTasksBlock.isKey(id) {   // [tasks-projects]
                 let kind = id == ProjectTasksBlock.headKey ? tasksCells.head : id == ProjectTasksBlock.noteKey ? tasksCells.note
-                    : id == ProjectTasksBlock.footKey ? tasksCells.foot : nil
+                    : id == ProjectTasksBlock.footKey ? tasksCells.foot : id == ProjectTasksBlock.promptKey ? tasksCells.prompt : nil
                 cell = kind.map { collectionView.dequeueConfiguredReusableCell(using: $0, for: indexPath, item: id) }
                     ?? collectionView.dequeueConfiguredReusableCell(using: tasksCells.row, for: indexPath, item: id)
             } else if id.hasPrefix(Self.projectMatchPrefix) {

@@ -1,6 +1,7 @@
 // [tasks-projects] Owner 2026-12-12: "one home per project". Linking a task list to a project, by hand, in two places
-// that say the same words: Project Settings › Task List and the list's Edit › Project. Plus the one-time "Show these
-// lists on their projects?" sheet, the list tile wearing the project's look, and a list's way back to its project.
+// that say the same words: Project Settings › Task List and the list's Edit › Project. Plus the question a project's own
+// page asks ("Show your HQ list here?"), the full match sheet behind its "Link Other Projects…", the list tile wearing the
+// project's look, and a list's way back to its project.
 // A project has one list and a list one project: the add-on clears the previous holder in the same write, and
 // `ProjectTasks.linking` does it here at once. Nothing here shows without the add-on's `project_links`.
 
@@ -23,6 +24,14 @@ enum ProjectTaskLinks {
     /// The projects a list can be linked to (Home has no folder, so none).
     static func entries() -> [SessionProjectEntry] {
         (sessionStore()?.projectEntries(order: [], bot: nil) ?? []).filter { !$0.isFolder && $0.key != SessionProjects.homeKey }
+    }
+
+    /// The keys of archived projects: never offered in a picker or a match.
+    static func archivedKeys() -> Set<String> { Set(sessionStore()?.archivedProjects ?? []) }
+
+    /// What a picker lists: projects with no list first, none archived; `listID`'s own project counts as free for it.
+    static func picks(for store: TasksStore, listID: String? = nil) -> [ProjectPick] {
+        ProjectTasks.picks(entries: entries(), lists: store.sections, archived: archivedKeys(), excludingList: listID)
     }
 
     static func paths(_ key: String) -> [String] {
@@ -82,21 +91,44 @@ enum ProjectTaskLinks {
         root.sessionsViewController.openProjectFromSidebar(key)
     }
 
-    // MARK: The one-time match sheet
+    // MARK: The page's own question
 
-    private static func dismissedKey(_ account: GatewayAccount) -> String { "tasks.projectMatch.done.\(account.id)" }
+    private static func notNowKey(_ account: GatewayAccount) -> String { "tasks.projectPrompt.notNow.\(account.id)" }
 
-    /// "Show these lists on their projects?": once per gateway, when a list and a project carry the same name. Not Now (or
-    /// Show) is remembered, so it never comes back.
-    static func offerMatches(from host: UIViewController) {
-        guard host.presentedViewController == nil, host.view.window != nil, let ready = ready(), ready.context.canWrite, ready.store.hasList,
-              !UserDefaults.standard.bool(forKey: dismissedKey(ready.context.account)) else { return }
-        let matches = ProjectTasks.nameMatches(lists: ready.store.sections, projects: entries(), tasks: ready.store.tasks)
+    /// Projects whose page has been told Not Now (per gateway, per project).
+    static func notNow(_ account: GatewayAccount) -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: notNowKey(account)) ?? [])
+    }
+
+    static func setNotNow(_ key: String, account: GatewayAccount) {
+        UserDefaults.standard.set(Array(notNow(account).union([ProjectTasks.normal(key)])), forKey: notNowKey(account))
+    }
+
+    /// "Show your HQ list here?" for the project on show, once the list and the project carry the same name.
+    static func prompt(forProject key: String, store: TasksStore, context: MorePages.Context) -> ProjectLinkPrompt? {
+        guard context.canWrite, store.hasList, key != SessionProjects.homeKey else { return nil }
+        let pickable = Set(picks(for: store).map(\.entry.key))
+        return ProjectTasks.prompt(forProject: key, paths: paths(key), lists: store.sections,
+                                   projects: entries().filter { pickable.contains($0.key) }, tasks: store.tasks,
+                                   dismissed: notNow(context.account))
+    }
+
+    /// The one list answer: [Link] on this project.
+    static func linkPrompted(_ prompt: ProjectLinkPrompt, key: String, label: String, store: TasksStore) async {
+        PagesHaptics.selection()
+        await link(prompt.list.id, to: TodoProjectLink(key: key, label: label), in: store)
+    }
+
+    /// "Link Other Projects…": every list whose name is a project's, each one a tick. Never shown by itself.
+    static func presentMatches(from host: UIViewController) {
+        guard host.presentedViewController == nil, host.view.window != nil, let ready = ready(), ready.context.canWrite, ready.store.hasList else { return }
+        let pickable = Set(picks(for: ready.store).map(\.entry.key))
+        let matches = ProjectTasks.nameMatches(lists: ready.store.sections, projects: entries().filter { pickable.contains($0.key) },
+                                               tasks: ready.store.tasks)
         guard !matches.isEmpty else { return }
-        let store = ready.store, account = ready.context.account
+        let store = ready.store
         var sheet: UIViewController?
         let view = ProjectListMatchSheet(matches: matches) { picked in
-            UserDefaults.standard.set(true, forKey: dismissedKey(account))
             sheet?.dismiss(animated: true)
             guard !picked.isEmpty else { return }
             Task {
@@ -151,15 +183,15 @@ struct ProjectListMatchSheet: View {
                     .accessibilityIdentifier("tasks.projectMatch.\(match.list.name)")
                 }
             } header: { HQSectionLabel { Text("Show these lists on their projects?") } } footer: { HQSectionFooter {
-                Text("Each list’s open tasks show on its project’s page. You can change this in Project Settings.")
+                Text("Each list’s open tasks show on its project’s page. You can change this in Project Settings or Edit List.")
             } }
             Section {
                 Button("Show on Projects") { done(matches.filter { picked.contains($0.id) }) }
                     .disabled(picked.isEmpty)
                     .accessibilityIdentifier("tasks.projectMatch.show")
-                Button("Not Now") { done([]) }
+                Button("Cancel") { done([]) }
                     .foregroundStyle(Color.hqLabel2)
-                    .accessibilityIdentifier("tasks.projectMatch.notNow")
+                    .accessibilityIdentifier("tasks.projectMatch.cancel")
             }
         }
         .settingsList()
@@ -254,18 +286,19 @@ struct TaskListProjectRow: View {
     @State private var move: (entry: SessionProjectEntry, holder: String)?
 
     var body: some View {
-        let entries = ProjectTaskLinks.entries()
-        let resolved = ProjectTasks.project(of: model.draft, among: entries, pathsByKey: ProjectTaskLinks.pathsByKey())
+        let resolved = ProjectTasks.project(of: model.draft, among: ProjectTaskLinks.entries(), pathsByKey: ProjectTaskLinks.pathsByKey())
+        let picks = ProjectTaskLinks.picks(for: model.store, listID: model.id)
         let lost = model.draft.project != nil && resolved == nil
         Section {
             Menu {
                 Button { choose(nil) } label: {
                     if model.draft.project == nil { Label("None", systemImage: "checkmark") } else { Text("None") }
                 }
-                if !entries.isEmpty { Divider() }
-                ForEach(entries) { entry in
-                    Button { choose(entry) } label: {
-                        if resolved?.key == entry.key { Label(entry.label, systemImage: "checkmark") } else { Text(entry.label) }
+                if !picks.isEmpty { Divider() }
+                // Projects with no list first; archived ones are never offered (the one it is on stays, ticked).
+                ForEach(picks) { pick in
+                    Button { choose(pick.entry) } label: {
+                        if resolved?.key == pick.entry.key { Label(pick.entry.label, systemImage: "checkmark") } else { Text(pick.entry.label) }
                     }
                 }
             } label: {

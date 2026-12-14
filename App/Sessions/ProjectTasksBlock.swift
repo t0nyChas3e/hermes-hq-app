@@ -21,15 +21,19 @@ final class ProjectTasksBlock {
         var allWords: String?
         var failed: Bool
         var canAdd: Bool
+        /// [tasks-projects] "Show your HQ list here?": a same-name list waits for this project (this page only).
+        var prompt: ProjectLinkPrompt?
+        var label: String = ""
     }
 
     static let headKey = "\u{1F}tasks-head"
     static let noteKey = "\u{1F}tasks-note"
     static let footKey = "\u{1F}tasks-foot"
+    static let promptKey = "\u{1F}tasks-prompt"
     static func rowKey(_ id: String) -> String { "\u{1F}task\u{1F}" + id }
     static func isKey(_ key: String) -> Bool { key.hasPrefix("\u{1F}task") }
     /// The heading and the dim note are not taps (the heading's own buttons are).
-    static func selectable(_ key: String) -> Bool { key != headKey && key != noteKey }
+    static func selectable(_ key: String) -> Bool { key != headKey && key != noteKey && key != promptKey }
     static func taskID(rowKey key: String) -> String? {
         let prefix = "\u{1F}task\u{1F}"
         return key.hasPrefix(prefix) ? String(key.dropFirst(prefix.count)) : nil
@@ -164,9 +168,9 @@ final class ProjectTasksBlock {
         case .done: return []
         case nil: wanted = nil
         }
-        // The one-time "Show these lists on their projects?" sheet, once the page has drawn.
-        DispatchQueue.main.async { [weak host] in if let host { ProjectTaskLinks.offerMatches(from: host) } }
         let list = ProjectTasks.list(forProject: key, paths: Self.paths(key, in: sessions), in: store.sections)
+        // A renamed project: its list's link follows the name (what bots see), once.
+        relabel(store: store, sessions: sessions, canWrite: context.canWrite)
         if list != nil, !linkedMemory.contains(key) {
             UserDefaults.standard.set(Array(linkedMemory.union([key])), forKey: Self.linkedKey(context.account))
         }
@@ -185,11 +189,14 @@ final class ProjectTasksBlock {
         let done = list.map { list in store.tasks.filter { $0.section == list.id && $0.isDone }.count } ?? 0
         let all = list != nil && (open.count > shown.count || (wanted == nil && done > 0))
         let needsYou = open.contains { ProjectTaskState($0) == .question }
+        // [tasks-projects] Owner 2026-12-13: "per project, not a global sheet". The one question, on this page only.
+        let prompt = list == nil && wanted == nil ? ProjectTaskLinks.prompt(forProject: key, store: store, context: context) : nil
+        let label = ProjectTaskLinks.entries().first { $0.key == key }?.label ?? ""
         block = Block(key: key, listID: list?.id, heading: ProjectTasks.heading(open: narrowed),
                       folded: isFolded(key, account: context.account) && !needsYou, rows: rows,
-                      note: shown.isEmpty ? ProjectTasks.emptyWords(chip: wanted) : nil,
+                      note: shown.isEmpty && prompt == nil ? ProjectTasks.emptyWords(chip: wanted) : nil,
                       allWords: all ? "All Tasks, \(open.count)" : nil, failed: false,
-                      canAdd: context.canWrite)
+                      canAdd: context.canWrite, prompt: prompt, label: label)
         return allKeys
     }
 
@@ -199,6 +206,7 @@ final class ProjectTasksBlock {
         var keys = [Self.headKey]
         guard !block.folded else { return keys }
         keys += block.rows.map { Self.rowKey($0.id) }
+        if block.prompt != nil { keys.append(Self.promptKey) }
         if block.note != nil { keys.append(Self.noteKey) }
         if block.allWords != nil || block.failed { keys.append(Self.footKey) }
         return keys
@@ -210,6 +218,7 @@ final class ProjectTasksBlock {
         switch key {
         case Self.headKey: hasher.combine(block.heading); hasher.combine(block.folded); hasher.combine(block.canAdd); hasher.combine(block.failed)
         case Self.noteKey: hasher.combine(block.note)
+        case Self.promptKey: hasher.combine(block.prompt)
         case Self.footKey: hasher.combine(block.allWords); hasher.combine(block.failed)
         default: if let id = Self.taskID(rowKey: key), let row = block.rows.first(where: { $0.id == id }) { hasher.combine(row) }
         }
@@ -229,7 +238,8 @@ final class ProjectTasksBlock {
     func registrations() -> (head: UICollectionView.CellRegistration<UICollectionViewListCell, String>,
                              row: UICollectionView.CellRegistration<UICollectionViewListCell, String>,
                              note: UICollectionView.CellRegistration<UICollectionViewListCell, String>,
-                             foot: UICollectionView.CellRegistration<UICollectionViewListCell, String>) {
+                             foot: UICollectionView.CellRegistration<UICollectionViewListCell, String>,
+                             prompt: UICollectionView.CellRegistration<UICollectionViewListCell, String>) {
         func style(_ cell: UICollectionViewListCell, selectable: Bool) {
             cell.configurationUpdateHandler = { cell, state in
                 var state = state
@@ -276,7 +286,16 @@ final class ProjectTasksBlock {
             cell.accessibilityIdentifier = "sessions.projectTasks.foot"
             style(cell, selectable: true)
         }
-        return (head, row, note, foot)
+        let prompt = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, _ in
+            guard let self, let block = self.block, let ask = block.prompt else { return }
+            let view = ProjectLinkPromptView(listName: ask.list.name, openCount: ask.openCount, others: ask.others,
+                                             onLink: { [weak self] in self?.linkPrompted() }, onNotNow: { [weak self] in self?.dismissPrompt() },
+                                             onOthers: { [weak self] in self?.linkOthers() })
+            cell.contentConfiguration = UIHostingConfiguration { view }.hqMargins().margins(.all, 0).minSize(height: 0)
+            cell.accessibilityIdentifier = "sessions.projectTasks.prompt"
+            style(cell, selectable: false)
+        }
+        return (head, row, note, foot, prompt)
     }
 
     // MARK: Taps
@@ -287,6 +306,46 @@ final class ProjectTasksBlock {
         if let id = Self.taskID(rowKey: key) { open(id) }
         else if key == Self.footKey { block?.failed == true ? retry() : openList() }
         return true
+    }
+
+    // MARK: The prompt
+
+    private func linkPrompted() {
+        guard let block, let ask = block.prompt, let (store, _) = Self.tasksStore() else { return }
+        let label = block.label.isEmpty ? ask.list.name : block.label
+        let key = block.key
+        Task { [weak self] in
+            await ProjectTaskLinks.linkPrompted(ask, key: key, label: label, store: store)
+            self?.host?.reload(animated: true)
+        }
+    }
+
+    private func dismissPrompt() {
+        guard let block, let context = MorePages.context else { return }
+        Haptics.play(.selection)
+        ProjectTaskLinks.setNotNow(block.key, account: context.account)
+        host?.reload(animated: true)
+    }
+
+    private func linkOthers() {
+        guard let host else { return }
+        Haptics.play(.selection)
+        ProjectTaskLinks.presentMatches(from: host)
+    }
+
+    /// Lists whose link carries a project's old name take the new one (asked once per list and name).
+    private var relabelled = Set<String>()
+
+    private func relabel(store: TasksStore, sessions: SessionStore?, canWrite: Bool) {
+        guard canWrite, !store.readOnlyGateway else { return }
+        let stale = ProjectTasks.relabelled(store.sections, among: ProjectTaskLinks.entries(), pathsByKey: ProjectTaskLinks.pathsByKey())
+            .filter { relabelled.insert($0.id + "\u{1F}" + $0.link.label).inserted }
+        guard !stale.isEmpty else { return }
+        Task {
+            var next = store.sections
+            for fix in stale { next = next.map { var l = $0; if l.id == fix.id { l.project = fix.link }; return l } }
+            _ = await store.saveSections(next)
+        }
     }
 
     private func toggleFold() {
@@ -414,5 +473,51 @@ struct ProjectTasksLineView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(dim ? [] : .isButton)
+    }
+}
+
+/// "Show your HQ list here?" [Link] [Not Now], and "Link Other Projects…" when other projects have a list waiting too.
+struct ProjectLinkPromptView: View {
+    var listName: String
+    var openCount: Int
+    var others: Int
+    var onLink: () -> Void
+    var onNotNow: () -> Void
+    var onOthers: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            VStack(alignment: .leading, spacing: dp(2)) {
+                Text("Show your HQ list here?")
+                    .font(Font.hq(.subheadline, weight: .semibold))
+                    .foregroundStyle(Color.hqLabel)
+                Text("“\(listName)” · \(openCount == 1 ? "1 open task" : "\(openCount) open tasks")")
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(1)
+            }
+            HStack(spacing: dp(8)) {
+                Button("Link", action: onLink)
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("sessions.projectTasks.prompt.link")
+                Button("Not Now", action: onNotNow)
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("sessions.projectTasks.prompt.notNow")
+                Spacer(minLength: 0)
+            }
+            .controlSize(.small)
+            if others > 0 {
+                Button(action: onOthers) {
+                    Text("Link Other Projects…")
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqTint)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("sessions.projectTasks.prompt.others")
+            }
+        }
+        .padding(.vertical, dp(10))
+        .padding(.horizontal, ListGutter.side)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
