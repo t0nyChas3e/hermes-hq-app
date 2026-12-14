@@ -272,8 +272,9 @@ struct ProjectTaskListSection: View {
 
     private func newList(store: TasksStore) async {
         Haptics.play(.selection)
-        let draft = TodoUserSection(id: TodoIDs.local(), name: String(projectName.prefix(60)),
-                                    color: TodoLists.nextColor(store.sections).rawValue)
+        // The list wears the project's icon and colour, as the one ＋ New Task makes does.
+        let draft = ProjectTasks.newList(id: TodoIDs.local(), label: projectName, look: ProjectTaskLinks.sessionStore()?.projectLook(project) ?? ProjectLook(),
+                                         in: store.sections)
         let next = ProjectTasks.linking(draft.id, to: target, in: store.sections + [draft])
         if await store.saveSections(next) != nil { onChange() } else { PagesHaptics.error() }
     }
