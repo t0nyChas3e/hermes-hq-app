@@ -183,7 +183,9 @@ final class ProjectTasksBlock {
         let now = Date()
         if let added = justAdded, added.key != key || added.view != view { justAdded = nil }
         let shown = ProjectTasks.rows(open, view: view, chip: wanted, now: now, keeping: justAdded?.ids ?? [])
-        let narrowed = wanted == nil ? open.count : open.filter { ProjectTaskState($0) == wanted }.count
+        // A chip narrows by state, and Who and Tag still apply: the heading counts what the rows can show.
+        var wide = view; wide.show = .allOpen
+        let narrowed = wanted == nil ? open.count : ProjectTasks.filtered(open, view: wide, now: now).filter { ProjectTaskState($0) == wanted }.count
         let heads = Dictionary(context.bots.map { ($0.id, $0.head) }, uniquingKeysWith: { first, _ in first })
         let name: (String?) -> String = { [bots = context.bots] in PagesNames.botName($0 ?? "default", bots: bots) }
         let rows = shown.map { task -> TodoRowModel in

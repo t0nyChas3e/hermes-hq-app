@@ -207,7 +207,7 @@ nonisolated extension ProjectTasks {
     static func whoTitle(_ who: TodoWho) -> String {
         switch who {
         case .me: "Mine"
-        case .bot: "Bots’"
+        case .bot: "Bots"
         case .together: "Together"
         }
     }

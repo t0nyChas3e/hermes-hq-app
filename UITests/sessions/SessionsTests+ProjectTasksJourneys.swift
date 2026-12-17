@@ -254,4 +254,75 @@ extension SessionsTests {
         XCTAssertTrue(waitUntil(8) { !third.exists }, "a full swipe left is Done")
         shot(app, "swipe-tasks-3-done")
     }
+
+    // MARK: Pictures for the polish pass (HQN_TASKS_TYPE=UICTContentSizeCategoryAccessibilityL for the large type run).
+    private var typeArgs: [String] {
+        guard let size = env["HQN_TASKS_TYPE"] ?? env["TEST_RUNNER_HQN_TASKS_TYPE"], !size.isEmpty else { return [] }
+        return ["-UIPreferredContentSizeCategoryName", size]
+    }
+
+    @MainActor func test41p_Pictures() throws {
+        try skipUnlessTasks(linked: true)
+        var app = launch(projectPages: true, extra: ["-HQDebugSessionsGroupBy", "project", "-HQDebugSessionsProject", "/home/hermes/site"] + typeArgs)
+        openSite(app)
+        XCTAssertTrue(app.cells["task-row-Pick fix A or B for the signup form"].waitForExistence(timeout: 10))
+        shot(app, "p01-project-tasks"); dump(app, "p01-project-tasks")
+        // The status menu narrows both blocks: Needs You.
+        let status = app.buttons.matching(NSPredicate(format: "identifier == 'sessions.projectPage.place' OR label == 'Filter chats by status'")).firstMatch
+        if status.waitForExistence(timeout: 3) {
+            status.tap(); Thread.sleep(forTimeInterval: 0.6); shot(app, "p02a-status-menu"); dump(app, "p02a-status-menu")
+            let needs = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Needs You'")).firstMatch
+            if needs.waitForExistence(timeout: 3) {
+                needs.tap(); Thread.sleep(forTimeInterval: 0.8); shot(app, "p02-needs-you-narrowed")
+                status.tap(); Thread.sleep(forTimeInterval: 0.5)
+                if app.buttons["sessions.projectPage.needs"].waitForExistence(timeout: 3) { app.buttons["sessions.projectPage.needs"].tap() }   // the same item again clears it
+                Thread.sleep(forTimeInterval: 0.6); dump(app, "p02b-after-reset")
+            }
+        }
+        // Folded.
+        app.cells["sessions.projectTasks.head"].buttons.firstMatch.tap(); Thread.sleep(forTimeInterval: 0.6)
+        shot(app, "p03-folded")
+        app.cells["sessions.projectTasks.head"].buttons.firstMatch.tap(); Thread.sleep(forTimeInterval: 0.6)
+        // Narrowed to nothing: Tag #launch + Today.
+        app.buttons["sessions.filter"].tap()
+        app.buttons["sessions.filter.tasks.showing"].tap(); app.buttons["Upcoming"].tap()
+        app.buttons["sessions.filter"].tap(); app.buttons["sessions.filter.tasks.who"].tap()
+        menuItems(app, prefix: "sessions.filter.tasks.who.").first { $0.identifier.hasSuffix("Mine") }?.tap()
+        Thread.sleep(forTimeInterval: 0.8); shot(app, "p04-upcoming-mine")
+        app.buttons["sessions.filter"].tap(); app.buttons["sessions.filter.tasks.reset"].tap()
+        // Hidden.
+        app.buttons["sessions.filter"].tap(); app.buttons["sessions.filter.tasks.showing"].tap(); app.buttons["Hidden"].tap()
+        Thread.sleep(forTimeInterval: 0.8); shot(app, "p05-hidden")
+        app.buttons["sessions.filter"].tap(); app.buttons["Show Tasks"].tap()
+        XCTAssertTrue(app.cells["sessions.projectTasks.head"].waitForExistence(timeout: 6))
+        // Partway swipes.
+        let row = app.cells["task-row-Update the footer links"]
+        if row.waitForExistence(timeout: 5) {
+            row.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).press(forDuration: 0.1, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)))
+            Thread.sleep(forTimeInterval: 0.5); shot(app, "p06-swipe-left"); row.tap(); Thread.sleep(forTimeInterval: 0.6)
+            let again = app.cells["task-row-Update the footer links"]
+            again.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).press(forDuration: 0.1, thenDragTo: again.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)))
+            Thread.sleep(forTimeInterval: 0.5); shot(app, "p07-swipe-right"); again.tap(); Thread.sleep(forTimeInterval: 0.6)
+        }
+        // A project that has no list.
+        app.terminate()
+        app = launch(projectPages: true, extra: ["-HQDebugSessionsGroupBy", "project", "-HQDebugSessionsProject", "/home/hermes/sales"] + typeArgs)
+        openSite(app)
+        XCTAssertTrue(app.cells["sessions.projectTasks.head"].waitForExistence(timeout: 10))
+        shot(app, "p08-no-list")
+        // Tasks page, list page, Edit List.
+        openTasksPage(app)
+        let pill = app.buttons["tasks.view.list.Website"].firstMatch
+        XCTAssertTrue(pill.waitForExistence(timeout: 10))
+        shot(app, "p09-tasks-home")
+        pill.press(forDuration: 0.8)
+        if app.buttons["Edit List…"].firstMatch.waitForExistence(timeout: 5) {
+            app.buttons["Edit List…"].firstMatch.tap()
+            if app.descendants(matching: .any)["tasks.list-edit.project"].firstMatch.waitForExistence(timeout: 8) { shot(app, "p10-edit-list") }
+            app.buttons["sheet.close"].firstMatch.tap()
+        }
+        pill.tap()
+        XCTAssertTrue(app.cells["task-row-Pick fix A or B for the signup form"].waitForExistence(timeout: 10))
+        shot(app, "p11-list-page"); dump(app, "p11-list-page")
+    }
 }

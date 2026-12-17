@@ -362,9 +362,13 @@ struct ProjectTaskRowView: View {
     var actions: ProjectTaskRowActions
     var canWrite: Bool
     @State private var over = false
+    /// [tasks-projects] Owner 2026-12-17 (polish): every row in the block stands as tall as one with a bot's line, so a
+    /// one-line task does not sit 10 pt tighter than its neighbours. Follows the text size; the Mac's rows are one line.
+    @ScaledMetric(relativeTo: .callout) private var pitch: CGFloat = 55
 
     var body: some View {
         TodoRowView(row: row, toggle: actions.tick, open: actions.open)
+            .frame(minHeight: DeviceWord.isMac ? nil : HQFont.scaled(pitch), alignment: .leading)
             .overlay(alignment: .trailing) {
                 if DeviceWord.isMac, canWrite, !row.ticking { hover }
             }
