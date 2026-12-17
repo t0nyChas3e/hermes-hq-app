@@ -156,9 +156,19 @@ nonisolated extension ProjectTasks {
 
     /// The block's rows: the open tasks the view lets through, in its order, up to three, widened to the number
     /// that need you (five at most). A header chip overrides Show: it lists every task in its state (five at most).
+    /// `keeping`: tasks this page just made. A new task has no date, so Today & Needs You would drop it the moment it was
+    /// filed ("it showed for a split second, then vanished"); these stay in the block, whatever the view, until the view changes.
     static func rows(_ open: [TodoTask], view: ProjectTaskView, chip: ProjectTaskState? = nil, now: Date,
-                     calendar: Calendar = .current) -> [TodoTask] {
+                     calendar: Calendar = .current, keeping: Set<String> = []) -> [TodoTask] {
         guard !view.hidden else { return [] }
+        if chip == nil, !keeping.isEmpty {
+            let base = rows(open, view: view, now: now, calendar: calendar)
+            let missing = open.filter { keeping.contains($0.id) && !base.contains($0) }
+            guard !missing.isEmpty else { return base }
+            let room = max(0, base.count - missing.count)
+            let kept = Array(sorted(base, by: view.sort, calendar: calendar).prefix(room)) + missing
+            return sorted(kept, by: view.sort, calendar: calendar)
+        }
         if let chip {
             var wide = view; wide.show = .allOpen
             let state = filtered(open, view: wide, now: now, calendar: calendar).filter { ProjectTaskState($0) == chip }

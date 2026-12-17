@@ -899,6 +899,9 @@ final class AppModel: AppServices {
             sessions.resetOrders()                 // [manual-order]
             sessions.resetProjectBotChoices()      // [project-default-bot]
             sessions.resetProjectSettings()        // [project-settings]
+            for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("tasks.projectPrompt.notNow.") {
+                UserDefaults.standard.removeObject(forKey: key)   // [tasks-projects] a Not Now from an earlier run
+            }
             // Reproducible project screenshots and UI tests using the same preferences as the picker.
             if let data = ProcessInfo.processInfo.environment["HQN_PROJECT_PRESETS"]?.data(using: .utf8) {
                 struct Preset: Decodable { let key: String; let symbol: String?; let color: Int?; let favorite: Bool?; let bot: String? }

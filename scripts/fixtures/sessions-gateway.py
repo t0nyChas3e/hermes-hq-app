@@ -313,6 +313,10 @@ def configure(params):
 TASKS_ROUTE = '/api/plugins/hermes-hq-push/tasks'
 TSTATE = {'rev': 1, 'sections': [], 'tasks': {}}
 TASKS_ON = os.environ.get('HQN_SESSIONS_TASKS') == '1'   # the run asks for the tasks add-on
+# HQN_TASKS_UPSTREAM=http://127.0.0.1:PORT: forward the tasks routes to the REAL hermes-hq-push routes running as a local
+# server (proposals/tasks-projects-link/e2e/real_plugin_server.py), seeded below with the same demo data. HQN_TASKS_LINKED=0
+# seeds the Website list without its project link (for the link journeys).
+TASKS_UPSTREAM = os.environ.get('HQN_TASKS_UPSTREAM', '').rstrip('/')
 
 def seed_tasks():
     import datetime
@@ -337,7 +341,43 @@ def seed_tasks():
                                 'watch': '', 'chat': {}, 'priority': 1 if pos == 2 else 0, 'tags': ['launch'] if pos in (2, 6) else [],
                                 'alert': None, 'starts': None}
 
-def tasks_route(method, path, body):
+def upstream_call(method, path, body=None, query=''):
+    import urllib.request, urllib.error
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(TASKS_UPSTREAM + path + (('?' + query) if query else ''), data=data, method=method,
+                                 headers={'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r: return r.status, json.loads(r.read() or b'{}')
+    except urllib.error.HTTPError as e:
+        try: return e.code, json.loads(e.read() or b'{}')
+        except Exception: return e.code, {'detail': 'error'}
+
+def seed_tasks_upstream():
+    # Wipe the real store's demo data, then file the same list and tasks through its own routes.
+    _, cur = upstream_call('GET', TASKS_ROUTE)
+    for t in cur.get('tasks', []): upstream_call('DELETE', f"{TASKS_ROUTE}/{t['id']}")
+    linked = os.environ.get('HQN_TASKS_LINKED', '1') != '0'
+    section = {'id': 'sec_site', 'name': 'Website', 'color': 'blue', 'icon': 'globe', 'bot': 'default'}
+    if linked: section['project'] = {'key': f'{HOME}/site', 'label': 'Website'}
+    upstream_call('PUT', TASKS_ROUTE + '/sections', {'sections': [section]})
+    import datetime
+    today = datetime.date.today()
+    day = lambda n: (today + datetime.timedelta(days=n)).isoformat()
+    rows = [('Pick fix A or B for the signup form', 'bot', 'default', 'needs_you', None, 1, []),
+            ('Rewrite the pricing page', 'bot', 'default', 'ready', day(0), 2, ['launch']),
+            ('Update the footer links', 'me', None, 'open', day(0), 0, []),
+            ('Compress the hero images', 'me', None, 'open', day(0), 0, []),
+            ('Add the cookie notice', 'bot', 'herald', 'working', day(2), 0, []),
+            ('Write the launch post', 'me', None, 'open', day(5), 0, ['launch']),
+            ('Check the 404 page', 'me', None, 'open', None, 0, [])]
+    for i, (title, who, bot, status, due, prio, tags) in enumerate(rows):
+        code, made = upstream_call('POST', TASKS_ROUTE, {'title': title, 'who': who, 'bot': bot, 'due': due, 'section': 'sec_site',
+                                                       'priority': prio, 'tags': tags, 'position': 1_800_000_000 + i})
+        if code == 200 and status != 'open':
+            upstream_call('PATCH', f"{TASKS_ROUTE}/{made['id']}", {'rev': made['rev'], 'status': status})
+
+def tasks_route(method, path, body, query=''):
+    if TASKS_UPSTREAM: return upstream_call(method, path, body if method in ('PUT', 'POST', 'PATCH') else None, query)
     rest = path[len(TASKS_ROUTE):].strip('/')
     if rest == '' and method == 'GET':
         return 200, {'rev': TSTATE['rev'], 'tasks': list(TSTATE['tasks'].values()), 'sections': TSTATE['sections'],
@@ -929,7 +969,7 @@ def handler(gateway):
             url = urlparse(self.path); path, query = url.path, parse_qs(url.query)
             one = lambda key: (query.get(key) or [''])[0]
             if (path == TASKS_ROUTE or path.startswith(TASKS_ROUTE + '/')) and TASKS_ON:   # [tasks-projects]
-                return tasks_route(method, path, body)
+                return tasks_route(method, path, body, url.query)
             if path == '/api/plugins/hermes-hq-push/status' and method == 'GET':
                 return 200, {'sessionUnread': not MODE.get('oldUnreadAddon', False), **({'tasks': True} if TASKS_ON else {})}
             if path == '/api/plugins/hermes-hq-push/sessions/unread' and method == 'GET':
@@ -1288,7 +1328,7 @@ def bad_rows():
     ]
 
 def reseed():
-    if TASKS_ON: seed_tasks()   # [tasks-projects]
+    if TASKS_ON: (seed_tasks_upstream if TASKS_UPSTREAM else seed_tasks)()   # [tasks-projects]
     with lock:
         state['rest'].clear(); state['rpc'].clear()
         fails.clear(); rpc_fails.clear(); MODE.clear()

@@ -455,7 +455,9 @@ final class SessionsTests: XCTestCase {
         password.typeText(account.password)
         app.buttons["sign-in-password-button"].tap()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let notNow = [app.buttons["Not Now"], springboard.buttons["Not Now"]]
+        // [tasks-projects] Not the project page's own "Not Now" (sessions.projectTasks.prompt.notNow) when a test opens a project at launch.
+        let notNow = [app.buttons.matching(NSPredicate(format: "label == 'Not Now' AND identifier != 'sessions.projectTasks.prompt.notNow'")).firstMatch,
+                      springboard.buttons["Not Now"]]
         if waitUntil(5, { notNow.contains { $0.exists } }), let candidate = notNow.first(where: { $0.exists }) { candidate.tap() }
     }
 

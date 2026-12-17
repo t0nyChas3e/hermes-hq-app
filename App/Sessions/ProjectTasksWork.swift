@@ -84,7 +84,16 @@ extension ProjectTasksBlock {
 
     private func presentNewTask(in listID: String, store: TasksStore, context: MorePages.Context) {
         guard let host else { return }
-        let sheet = NewTodoSheet.make(store: store, bots: context.bots, preferredBot: nil, section: listID) { [weak host] _ in
+        let key = block?.key
+        let sheet = NewTodoSheet.make(store: store, bots: context.bots, preferredBot: nil, section: listID) { [weak self, weak host] made in
+            // [tasks-projects] Owner 2026-12-13: "the tasks show for a split second, then vanish": a new task has no date, so
+            // Today & Needs You dropped it at once. What this page just made stays in the block.
+            if let self, let made, let key, let sessions = ProjectTaskLinks.sessionStore() {
+                let view = sessions.projectTaskView(key)
+                var ids = self.justAdded?.key == key && self.justAdded?.view == view ? self.justAdded?.ids ?? [] : []
+                ids.insert(made.id)
+                self.justAdded = (key, view, ids)
+            }
             host?.reload(animated: true)
         }
         host.present(sheet, animated: true)

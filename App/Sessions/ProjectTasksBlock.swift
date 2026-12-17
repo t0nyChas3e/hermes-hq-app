@@ -43,6 +43,8 @@ final class ProjectTasksBlock {
     private(set) var block: Block?
     private var signs: [String: Int] = [:]
     private var ticking = Set<String>()
+    /// [tasks-projects] Tasks this page just made, kept in the block while the page and its view stay as they are.
+    var justAdded: (key: String, view: ProjectTaskView, ids: Set<String>)?
     /// [tasks-projects] When each task's chat was last asked for its pull request.
     var prAsked: [String: Date] = [:]
     nonisolated(unsafe) private var observer: NSObjectProtocol?
@@ -179,7 +181,8 @@ final class ProjectTasksBlock {
         }
         let open = list.map { ProjectTasks.openTasks(in: $0.id, of: store.tasks) } ?? []
         let now = Date()
-        let shown = ProjectTasks.rows(open, view: view, chip: wanted, now: now)
+        if let added = justAdded, added.key != key || added.view != view { justAdded = nil }
+        let shown = ProjectTasks.rows(open, view: view, chip: wanted, now: now, keeping: justAdded?.ids ?? [])
         let narrowed = wanted == nil ? open.count : open.filter { ProjectTaskState($0) == wanted }.count
         let heads = Dictionary(context.bots.map { ($0.id, $0.head) }, uniquingKeysWith: { first, _ in first })
         let name: (String?) -> String = { [bots = context.bots] in PagesNames.botName($0 ?? "default", bots: bots) }
