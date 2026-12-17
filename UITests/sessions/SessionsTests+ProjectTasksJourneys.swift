@@ -325,4 +325,32 @@ extension SessionsTests {
         XCTAssertTrue(app.cells["task-row-Pick fix A or B for the signup form"].waitForExistence(timeout: 10))
         shot(app, "p11-list-page"); dump(app, "p11-list-page")
     }
+
+    // MARK: 9. New List (Tasks page) with a Project picker: projects with no list first.
+    @MainActor func test41q_NewListWithProject() throws {
+        try skipUnlessTasks(linked: true)
+        let app = siteProject()
+        openTasksPage(app)
+        let newList = app.buttons.matching(NSPredicate(format: "label CONTAINS 'New List'")).firstMatch
+        XCTAssertTrue(newList.waitForExistence(timeout: 10)); newList.tap()
+        let name = app.textFields["tasks.list-new.name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 8), "the New List sheet")
+        Thread.sleep(forTimeInterval: 1.5); shot(app, "newlist-0-opened")
+        let project = app.descendants(matching: .any)["tasks.list-new.project"].firstMatch
+        XCTAssertTrue(project.waitForExistence(timeout: 5), "a Project field")
+        project.tap()
+        Thread.sleep(forTimeInterval: 0.8)
+        shot(app, "newlist-2-picker"); dump(app, "newlist-2-picker")
+        let sales = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Sales Playbook'")).firstMatch
+        XCTAssertTrue(sales.waitForExistence(timeout: 5), "projects without a list are offered")
+        sales.tap()
+        Thread.sleep(forTimeInterval: 0.6); shot(app, "newlist-3-picked")
+        // The name comes from the project. (Typing into the field is not driven here: this simulator run never brings the keys up for it.)
+        XCTAssertEqual(name.value as? String, "Sales Playbook", "the list is named after the project")
+        app.buttons["tasks.list-new.add"].firstMatch.tap()
+        let made = app.staticTexts["No tasks in Sales Playbook yet."].firstMatch.waitForExistence(timeout: 10)   // the new list opens
+        shot(app, "newlist-4-made"); dump(app, "newlist-4-made")
+        XCTAssertTrue(made, "the list is made")
+        shot(app, "newlist-4-made")
+    }
 }
