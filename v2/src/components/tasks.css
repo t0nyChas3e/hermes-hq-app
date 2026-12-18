@@ -673,3 +673,32 @@
 .project-link-list .row {
   cursor: pointer;
 }
+
+/* Row actions on a project's Tasks block: Work on It and ⋯ appear on hover or focus. */
+.task-row .task-work,
+.task-row .task-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--action-height);
+  min-width: var(--action-height);
+  border-radius: var(--radius-control, 6px);
+  color: var(--muted);
+}
+.task-row .task-work:hover,
+.task-row .task-more:hover,
+.task-row .task-more[aria-expanded='true'] {
+  background: var(--active);
+  color: var(--text);
+}
+@media (hover: hover) {
+  .task-row:not(:hover):not(:focus-within) .task-work,
+  .task-row:not(:hover):not(:focus-within) .task-more:not([aria-expanded='true']) {
+    opacity: 0;
+  }
+}
+.task-row .task-work:focus-visible,
+.task-row .task-more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}

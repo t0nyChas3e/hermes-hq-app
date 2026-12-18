@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, ChevronRight, CircleCheck, ListFilter, Plus } from 'lucide-react'
+import { ChevronDown, ChevronRight, CircleCheck, CalendarClock, ListFilter, Plus, Sparkles, SquareArrowOutUpRight } from 'lucide-react'
 import { errorText, record } from '../shared/identity'
 import {
   allTasksWords, blockRows, emptyWords, filtered, headingWords, linkPrompt, listForProject, needsYou, openTags, openTasks,
-  parseView, showChoices, sortChoices, standardView, viewHidden, viewStandard, viewString, whoChoices, addPlan,
+  parseView, showChoices, sortChoices, standardView, viewHidden, viewStandard, viewString, whoChoices, addPlan, workBot,
   type ProjectEntry, type ProjectTaskView,
 } from '../shared/projectTasks'
-import { taskCalendar } from '../shared/taskSchedule'
-import type { HQTask } from '../shared/tasks'
-import { get, guardWorkspace, navigate, selectBot, set, startDraft, toast, useHQ } from '../store'
+import { offsetDate, taskCalendar } from '../shared/taskSchedule'
+import { projectFolder } from '../shared/taskActions'
+import { taskRequest, type HQTask } from '../shared/tasks'
+import { get, guardWorkspace, navigate, selectBot, set, setDraft, startDraft, toast, useHQ } from '../store'
 import { createProjectList, LinkOthersDialog, linkList, type TaskStore } from './ProjectTaskLink'
 import { saveView } from './SessionView'
 import { TaskRow } from './TaskRow'
@@ -83,6 +84,9 @@ export function ProjectTasks({
   const [busy, wait] = useState(false)
   const [error, fail] = useState('')
   const [others, showOthers] = useState(false)
+  const [pick, setPick] = useState<{ task: HQTask; at: MenuPoint }>()
+  const mac = useHQ((s) => s.host?.platform === 'darwin' && !s.host.readOnly && s.host.gatewayName === undefined)
+  const projectBot = useHQ((s) => String(record(s.prefs.sessionPrefs.projectBots)[project.key] ?? ''))
   const [completed, setCompleted] = useState<HQTask>()
   // What this page just made stays until the view or the project changes.
   const [kept, keep] = useState<{ key: string; view: string; ids: string[] }>()
@@ -237,6 +241,86 @@ export function ProjectTasks({
       store.reload()
     }
   }
+  // Work on It: a chat with the task's Bot (else the list's, else the project's) that starts in the
+  // project's folder. It opens a draft for review; nothing is sent.
+  async function workOnIt(task: HQTask, chosen?: string) {
+    if (busy || !mac || task.status === 'done') return
+    const target = chosen ?? workBot(task, (id) => roster.has(id), undefined, projectBot)?.bot
+    if (!target) {
+      const row = document.querySelector<HTMLElement>('.project-tasks [data-task="' + task.id + '"]')
+      const r = row?.getBoundingClientRect()
+      setPick({ task, at: { trigger: row ?? undefined, x: r ? r.left + 24 : 24, y: r ? r.bottom : 24 } })
+      return
+    }
+    const panel = document.querySelector('.project-tasks')
+    const opening = get().key
+    wait(true)
+    fail('')
+    try {
+      const cwd = projectFolder(project.key) ? project.key : undefined
+      const linked = await window.hq.call('taskChat', { profile, id: task.id, rev: task.rev, bot: target, ...(cwd ? { cwd } : {}) })
+      if (!panel?.isConnected || get().key !== opening) return
+      const chat = linked.chat
+      if (!chat || chat.profile !== target) throw Error('Refresh Tasks and check the assigned Bot.')
+      store.reload()
+      const note = taskRequest(linked)
+      if (window.hq.utility) {
+        await window.hq.windowAction({ action: 'focusOwner', intent: { type: 'chat', profile: chat.profile, sid: chat.session_id, note } })
+        return
+      }
+      await selectBot(chat.profile, chat.session_id)
+      const { key, threads, host } = get()
+      const thread = threads[key]
+      if (!thread || thread.profile !== chat.profile || thread.sid !== chat.session_id || thread.loading ||
+          thread.error || thread.readonly || thread.archived || host?.readOnly) return
+      if (thread.draft || thread.quoted || thread.files.length || thread.links?.length || thread.submitting)
+        return toast('Your draft is still here. Review it before replying.')
+      setDraft(note, key)
+    } catch (e) {
+      if (panel?.isConnected) {
+        fail(errorText(e))
+        store.reload()
+      }
+    } finally {
+      wait(false)
+    }
+  }
+  const taskMenu = (task: HQTask): Action[] => [
+    { label: 'Complete', icon: CircleCheck, disabled: busy || !canWrite, action: () => void toggle(task) },
+    {
+      label: 'Snooze', icon: CalendarClock, disabled: busy || !canWrite,
+      sub: [
+        { label: 'Tomorrow', action: () => void schedule(task, dates.tomorrow), checked: dates.day(task.due) === dates.tomorrow },
+        { label: 'Next week', action: () => void schedule(task, offsetDate(dates.today, 7)), checked: dates.day(task.due) === offsetDate(dates.today, 7) },
+      ],
+    },
+    ...(mac && canWrite ? [{ label: 'Work on It', icon: Sparkles, disabled: busy, action: () => void workOnIt(task) }] : []),
+    { label: 'Open Task', icon: SquareArrowOutUpRight, action: () => navigate('tasks', profile, task.id) },
+  ]
+  // ↑ ↓ move between rows, Space ticks the focused one off (Undo stays on screen), Escape leaves the list.
+  function rowKeys(task: HQTask) {
+    return {
+      onKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+        if (e.defaultPrevented || e.nativeEvent.isComposing || e.altKey || e.metaKey || e.ctrlKey) return
+        const target = e.target as HTMLElement
+        const main = target.closest('button[data-task]')
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          if (!main) return
+          const all = [...e.currentTarget.closest('.project-tasks')!.querySelectorAll<HTMLElement>('button[data-task]')]
+          const next = all[all.indexOf(main as HTMLElement) + (e.key === 'ArrowDown' ? 1 : -1)]
+          e.preventDefault()
+          next?.focus()
+        } else if (e.key === ' ' && main && canWrite && !busy) {
+          e.preventDefault()
+          void toggle(task)
+        } else if (e.key === 'Escape' && target.closest('.task-row')) {
+          e.stopPropagation()
+          ;(target as HTMLElement).blur()
+          e.currentTarget.closest<HTMLElement>('.project-tasks')?.querySelector<HTMLElement>('.project-tasks-fold, .project-tasks-actions button')?.focus()
+        }
+      },
+    }
+  }
   function openList() {
     if (!section) return
     guardWorkspace(() => {
@@ -323,6 +407,9 @@ export function ProjectTasks({
                   )
               }}
               schedule={(day) => void schedule(task, day)}
+              rowProps={rowKeys(task)}
+              work={mac && canWrite ? () => void workOnIt(task) : undefined}
+              more={() => taskMenu(task)}
             />
           ))}
           {prompt && canWrite && (
@@ -355,6 +442,16 @@ export function ProjectTasks({
           store={store}
           matches={[{ list: prompt.list, project, openCount: prompt.openCount }, ...prompt.others]}
           close={() => showOthers(false)}
+        />
+      )}
+      {pick && (
+        <Menu
+          at={pick.at}
+          close={() => setPick(undefined)}
+          items={[
+            { label: 'Work on It with…', disabled: true },
+            ...[...roster.values()].map((bot): Action => ({ label: bot.name, action: () => void workOnIt(pick.task, bot.id) })),
+          ]}
         />
       )}
       {completed &&

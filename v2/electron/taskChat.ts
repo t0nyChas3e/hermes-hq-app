@@ -36,7 +36,10 @@ export function taskChats(services:Services) {
       const matches=list.tasks.filter(t=>t.id===id)
       const task=matches[0]
       if (list.enabled===false || matches.length!==1 || !task || task.rev!==rev ||
-          taskChatTarget(task,id=>!!services.owner(id))!==bot || task.status==='done') throw Error(changed)
+          task.status==='done') throw Error(changed)
+      // A personal task without a chat may open with the project's Bot, but only in its project folder.
+      const target=taskChatTarget(task,id=>!!services.owner(id))
+      if (target!==bot && !(cwd!==undefined && task.who==='me' && !task.chat)) throw Error(changed)
       // A folder is accepted only when it is the folder of the project this
       // task's own list is linked to. The window cannot name any other folder.
       if (cwd!==undefined) {

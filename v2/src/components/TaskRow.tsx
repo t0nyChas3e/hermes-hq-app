@@ -1,10 +1,10 @@
-import type { HTMLAttributes, ReactNode } from 'react'
-import { Circle, CircleCheck, Flag, Reply } from 'lucide-react'
+import { useRef, useState, type HTMLAttributes, type MouseEvent, type ReactNode } from 'react'
+import { Circle, CircleCheck, Flag, MoreHorizontal, Reply, Sparkles } from 'lucide-react'
 import type { HQTask } from '../shared/tasks'
 import type { Calendar } from '../shared/taskSchedule'
 import type { Bot } from '../shared/types'
 import { Face } from './Face'
-import { Button } from './ui'
+import { anchor, Button, Menu, type Action, type MenuPoint } from './ui'
 import { TaskScheduleMenu } from './TaskScheduleMenu'
 
 export const priority = ['None', 'High', 'Medium', 'Low']
@@ -35,6 +35,8 @@ export function TaskRow({
   toggle,
   open,
   schedule,
+  work,
+  more,
 }: {
   task: HQTask
   dates: Calendar
@@ -55,7 +57,22 @@ export function TaskRow({
   toggle: () => void
   open: () => void
   schedule: (day: string) => void
+  // Work on It: shown on hover and focus, and again in the menu.
+  work?: () => void
+  // Every action of the row, for the ⋯ button and the right-click menu.
+  more?: () => Action[]
 }) {
+  const [menu, showMenu] = useState<MenuPoint>()
+  const trigger = useRef<HTMLButtonElement | null>(null)
+  const closeMenu = () => {
+    showMenu(undefined)
+    ;(trigger.current ?? document.querySelector<HTMLElement>('[data-task="' + t.id + '"]'))?.focus({ preventScroll: true })
+  }
+  const context = (e: MouseEvent<HTMLDivElement>) => {
+    if (!more || selection || (e.target as HTMLElement).closest('input,textarea')) return
+    e.preventDefault()
+    showMenu({ x: e.clientX, y: e.clientY })
+  }
   const done = t.status === 'done'
   const assigned = t.who !== 'me'
   const face = assigned ? roster.get(t.bot || 'default') : undefined
@@ -74,6 +91,7 @@ export function TaskRow({
   return (
     <div
       {...rowProps}
+      onContextMenu={context}
       className={'task-row' + (done ? ' completed' : '') + (justDone ? ' just-done' : '')}
     >
       {selection ? (
@@ -123,9 +141,24 @@ export function TaskRow({
           <Reply size={15} /> Reply
         </button>
       )}
+      {work && !done && !selection && (
+        <button type="button" className="task-work" aria-label={'Work on It: ' + t.title} title="Work on It" disabled={pending} onClick={work}>
+          <Sparkles size={15} />
+        </button>
+      )}
       {!done && !selection && (
         <TaskScheduleMenu task={t} dates={dates} dueText={dueText} disabled={pending} schedule={schedule} />
       )}
+      {more && !selection && (
+        <button
+          type="button" ref={trigger} className="task-more" aria-label={'More for ' + t.title} aria-haspopup="menu"
+          aria-expanded={!!menu} disabled={pending && !menu}
+          onClick={(e) => showMenu(menu ? undefined : anchor(e, false, true))}
+        >
+          <MoreHorizontal size={16} />
+        </button>
+      )}
+      {menu && more && <Menu at={menu} trigger={trigger.current} items={more()} close={closeMenu} />}
       {reorder}
     </div>
   )

@@ -390,3 +390,20 @@ export function newListFields(label: string, look: ProjectLookValue, sections: T
     ...(look.symbol ? { icon: look.symbol } : {}),
   }
 }
+
+// Work on It: which Bot opens the task chat. The task's own Bot first (assigned,
+// already chatting, or the Bot that captured it), then the list's Bot, then the
+// project's default Bot, else nothing: the page asks.
+export function workBot(
+  task: Pick<HQTask, 'who' | 'bot' | 'chat' | 'sourceProfile' | 'createdBy'>,
+  available: (id: string) => boolean,
+  listBot?: string,
+  projectBot?: string,
+): { bot: string; own: boolean } | undefined {
+  if (task.who !== 'me') return task.bot ? { bot: task.bot, own: true } : undefined
+  if (task.chat) return { bot: task.chat.profile, own: true }
+  const own = [task.sourceProfile, task.createdBy].find((id): id is string => !!id && id !== 'you' && available(id))
+  if (own) return { bot: own, own: true }
+  const other = [listBot, projectBot].find((id): id is string => !!id && available(id))
+  return other ? { bot: other, own: false } : undefined
+}
