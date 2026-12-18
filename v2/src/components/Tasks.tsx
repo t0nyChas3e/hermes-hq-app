@@ -9,11 +9,8 @@ import {
   ListFilter,
   PanelLeft,
   ListChecks,
-  Reply,
-  Circle,
   CircleCheck,
   ClipboardCheck,
-  Flag,
   MessageCircle,
   Plus,
   RefreshCw,
@@ -41,11 +38,10 @@ import {
 import { taskDay, taskGroups, taskPosition, taskSummary, type TaskFilter, type TaskView } from '../shared/taskViews'
 import { TaskNavigation, viewTitle } from './TaskNavigation'
 import { useTaskOrder } from './TaskOrder'
-import { TaskScheduleMenu } from './TaskScheduleMenu'
+import { TaskRow, priority, status } from './TaskRow'
 import type { Bot } from '../shared/types'
 import { useDetachAction } from '../utilityWindows'
 import { get, set, modal, guardWorkspace, selectBot, setDraft, startDraft, toast, useHQ } from '../store'
-import { Face } from './Face'
 import { ReminderImport } from './ReminderImport'
 import { anchor, Menu, menuGroups, type Action, type MenuPoint, Button, Feedback, Row, Section, Select, Spinner, useMedia, useResource } from './ui'
 import './tasks.css'
@@ -58,14 +54,6 @@ const sortOptions: [string, string][] = [
   ['title', 'Title'],
   ['position', 'Manual order'],
 ]
-const priority = ['None', 'High', 'Medium', 'Low']
-const status = {
-  open: 'Open',
-  working: 'Working',
-  ready: 'Ready for you',
-  needs_you: 'Needs you',
-  done: 'Completed',
-}
 type Props = { showSearch: boolean; bot: Bot; titleSlot: HTMLSpanElement | null; protect: (kind?: string) => void }
 
 export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
@@ -1305,139 +1293,67 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
                   }
                 >
                   {group.rows.map((t, index) => {
-                    const done = t.status === 'done'
-                    const assigned = t.who !== 'me'
-                    const face = assigned ? roster.get(t.bot || 'default') : undefined
-                    const waiting = t.status === 'needs_you' || t.status === 'ready'
-                    const responder = waiting && roster.get(t.chat?.profile || t.bot || '')
-                    const listName = t.section && lists.find((l) => l.id === t.section)?.name
-                    const description = [
-                      assigned && (t.who === 'together' ? 'With ' : '') + name(t.bot || 'default'),
-                      listName && (searching || (!section && !group.view)) && listName,
-                      !!t.steps?.length &&
-                        t.steps.filter((s) => s.done).length + '/' + t.steps.length + ' steps',
-                      t.repeat,
-                      ...(t.tags?.map((tag) => '#' + tag) || []),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')
                     const due = dates.day(t.due)
-                    const dueText =
-                      (today && due === dates.today) || (upcoming && due === taskDay(t, dates))
-                        ? dates.timeLabel(t.due)
-                        : dates.label(t.due)
+                    const listName = t.section && lists.find((l) => l.id === t.section)?.name
                     return (
-                      <div
+                      <TaskRow
                         key={t.id}
-                        {...order.row(group.rows, index)}
-                        className={
-                          'task-row' +
-                          (done ? ' completed' : '') +
-                          (t.id === completed?.id ? ' just-done' : '')
+                        task={t}
+                        dates={dates}
+                        roster={roster}
+                        name={name}
+                        listName={(searching || (!section && !group.view)) && listName || undefined}
+                        dueText={
+                          (today && due === dates.today) || (upcoming && due === taskDay(t, dates))
+                            ? dates.timeLabel(t.due)
+                            : dates.label(t.due)
                         }
-                      >
-                        {selection ? (
-                          <input
-                            type="checkbox"
-                            aria-label={'Select ' + t.title}
-                            checked={selection.some((s) => s.id === t.id)}
-                            onChange={(e) =>
-                              choose(
-                                e.target.checked ? [...selection, t] : selection.filter((s) => s.id !== t.id),
+                        pending={pending}
+                        busy={busy}
+                        justDone={t.id === completed?.id}
+                        rowProps={order.row(group.rows, index)}
+                        selection={
+                          selection
+                            ? {
+                                checked: selection.some((s) => s.id === t.id),
+                                change: (checked) =>
+                                  choose(checked ? [...selection, t] : selection.filter((s) => s.id !== t.id)),
+                              }
+                            : undefined
+                        }
+                        toggle={() => void save(t, true)}
+                        open={() =>
+                          selection
+                            ? choose(
+                                selection.some((s) => s.id === t.id)
+                                  ? selection.filter((s) => s.id !== t.id)
+                                  : [...selection, t],
                               )
-                            }
-                          />
-                        ) : (
-                          <Button
-                            icon={done ? CircleCheck : Circle}
-                            size={20}
-                            plain
-                            disabled={pending}
-                            label={(done ? 'Reopen ' : 'Complete ') + t.title}
-                            onClick={() => void save(t, true)}
-                          />
-                        )}
-                        <button
-                          type="button"
-                          data-task={t.id}
-                          disabled={busy}
-                          onClick={() =>
-                            selection
-                              ? choose(
-                                  selection.some((s) => s.id === t.id)
-                                    ? selection.filter((s) => s.id !== t.id)
-                                    : [...selection, t],
-                                )
-                              : open(t)
-                          }
-                        >
-                          <span className="sr-only">Open </span>
-                          <span className="task-copy">
-                            <span className="task-name">{t.title}</span>
-                            {(description || (!done && (t.status_note || t.status !== 'open'))) && (
-                              <small className="task-update">
-                                {face && <Face size={15} still bot={face} />}
-                                {description && <span className="task-meta">{description}</span>}
-                                {!done && (t.status_note || t.status !== 'open') && (
-                                  <span className={'task-status ' + t.status}>
-                                    {t.status_note || status[t.status]}
-                                  </span>
-                                )}
-                              </small>
-                            )}
-                          </span>
-                          {!done && !!t.priority && (
-                            <Flag
-                              className={'task-priority level-' + t.priority}
-                              size={14}
-                              aria-label={priority[t.priority] + ' priority'}
+                            : open(t)
+                        }
+                        reply={(responder) => {
+                          if (t.chat) void selectBot(t.chat.profile, t.chat.session_id)
+                          else if (mac && t.bot && t.who !== 'me') guardWorkspace(() => void reviewTaskChat(t, true))
+                          else
+                            startDraft(
+                              responder.id,
+                              ['About “' + t.title + '” (task ' + t.id + ')', t.status_note, 'My reply']
+                                .filter(Boolean)
+                                .join('\n\n') + '\n',
+                            )
+                        }}
+                        schedule={(day) => void schedule(t, day)}
+                        reorder={
+                          sort === 'position' && !selection && !pending && t.status !== 'done' && !logbook ? (
+                            <Reorder
+                              label={t.title}
+                              index={index}
+                              count={group.rows.length}
+                              onMove={(delta) => order.move(group.rows, index, index + delta)}
                             />
-                          )}
-                          {due && (
-                            <small className={done || selection ? 'task-due' : 'sr-only'}>
-                              {dates.label(t.due)}
-                            </small>
-                          )}
-                        </button>
-                        {responder && !selection && (
-                          <button
-                            className="task-reply"
-                            aria-label={'Reply to ' + responder.name + ' about ' + t.title}
-                            title={t.chat ? 'Continue task chat' : 'Open a reply draft for review'}
-                            disabled={pending}
-                            onClick={() => {
-                              if (t.chat) void selectBot(t.chat.profile, t.chat.session_id)
-                              else if (mac && t.bot && t.who!=='me') guardWorkspace(()=>void reviewTaskChat(t,true))
-                              else
-                                startDraft(
-                                  responder.id,
-                                  ['About “' + t.title + '” (task ' + t.id + ')', t.status_note, 'My reply']
-                                    .filter(Boolean)
-                                    .join('\n\n') + '\n',
-                                )
-                            }}
-                          >
-                            <Reply size={15} /> Reply
-                          </button>
-                        )}
-                        {!done && !selection && (
-                          <TaskScheduleMenu
-                            task={t}
-                            dates={dates}
-                            dueText={dueText}
-                            disabled={pending}
-                            schedule={(day) => void schedule(t, day)}
-                          />
-                        )}
-                        {sort === 'position' && !selection && !pending && !done && !logbook && (
-                          <Reorder
-                            label={t.title}
-                            index={index}
-                            count={group.rows.length}
-                            onMove={(delta) => order.move(group.rows, index, index + delta)}
-                          />
-                        )}
-                      </div>
+                          ) : undefined
+                        }
+                      />
                     )
                   })}
                 </Section>
