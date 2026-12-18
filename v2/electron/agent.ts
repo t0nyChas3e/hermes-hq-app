@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { toBot } from '../src/shared/identity'
 import type { AgentOps } from '../src/shared/agent'
 import { normalizeTask, normalizeTaskList, serializeTaskFields } from '../src/shared/tasks'
-import { normalizePage } from '../src/shared/taskActions'
+import { normalizePage, projectLink } from '../src/shared/taskActions'
 import { taskChange } from './taskChanges'
 import type { Profiles } from './profiles'
 import { localCommand, localSource, validProfile } from './connection'
@@ -197,11 +197,13 @@ export function agentOperations(profiles: Profiles) {
         throw new Error('Select a task.')
       return normalizePage(await call(profiles, 'taskPage', { profile: taskHome(profile), id }))
     },
-    taskListCreate: async ({ profile, name, rev }) => {
+    taskListCreate: async ({ profile, name, rev, project }) => {
       if (typeof name !== 'string' || !name.trim() || name.trim().length > 60)
         throw new Error('Enter a list name up to 60 characters.')
       if (!Number.isSafeInteger(rev) || rev < 0) throw new Error('Refresh Tasks before adding a list.')
-      return serialized('taskListCreate', { profile: taskHome(profile), name: name.trim(), rev })
+      const link = project === undefined ? undefined : projectLink(project)
+      if (project !== undefined && !link) throw new Error('Choose a project with a folder or an id.')
+      return serialized('taskListCreate', { profile: taskHome(profile), name: name.trim(), rev, ...(link ? { project: link } : {}) })
     },
     taskCreate: async (q) => {
       const fields = taskFields(q.fields)
