@@ -10,8 +10,8 @@ import { projectFolder, projectLink } from '../src/shared/taskActions'
 import { normalizeTaskList } from '../src/shared/tasks'
 import { hasTasks, prepareTasks } from './support/tasks'
 
-const studio = { key: '/Users/sample/Studio', label: 'Studio' }
-const garden = { key: '/Users/sample/Garden', label: 'Garden' }
+const studio = { key: '/work/Studio', label: 'Studio' }
+const garden = { key: '/work/Garden', label: 'Garden' }
 
 test('the list snapshot keeps project links and the capability, and drops what the add-on would drop', () => {
   const list = normalizeTaskList({
@@ -32,11 +32,11 @@ test('the list snapshot keeps project links and the capability, and drops what t
 })
 
 test('a project link needs a folder or id key and gets a label from the folder when none is sent', () => {
-  assert.deepEqual(projectLink({ key: '/Users/sample/Studio/' }), { key: '/Users/sample/Studio/', label: 'Studio' })
+  assert.deepEqual(projectLink({ key: '/work/Studio/' }), { key: '/work/Studio/', label: 'Studio' })
   assert.deepEqual(projectLink({ key: 'C:\\Work\\Studio', label: 'Studio' }), { key: 'C:\\Work\\Studio', label: 'Studio' })
   for (const bad of [null, {}, { key: '' }, { key: 'Studio', label: 'Studio' }, { key: '/' + 'x'.repeat(512) }, 'Studio'])
     assert.equal(projectLink(bad), undefined)
-  assert.equal(projectFolder('/Users/sample/Studio'), true)
+  assert.equal(projectFolder('/work/Studio'), true)
   assert.equal(projectFolder('id:jasper/p1'), false)
 })
 
