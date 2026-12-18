@@ -899,7 +899,7 @@ final class AppModel: AppServices {
             sessions.resetOrders()                 // [manual-order]
             sessions.resetProjectBotChoices()      // [project-default-bot]
             sessions.resetProjectSettings()        // [project-settings]
-            for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("tasks.projectPrompt.notNow.") {
+            for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("tasks.projectPrompt.notNow.") || key.hasPrefix("tasks.projectFolded.") {
                 UserDefaults.standard.removeObject(forKey: key)   // [tasks-projects] a Not Now from an earlier run
             }
             // Reproducible project screenshots and UI tests using the same preferences as the picker.

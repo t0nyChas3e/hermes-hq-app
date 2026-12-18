@@ -102,6 +102,13 @@ extension SessionsTests {
             XCTAssertTrue(row.exists, "still there after \(second) s")
         }
         shot(app, "newtask-3-stays")
+        // Nothing needs you here, so the heading folds and unfolds, and the fold is kept.
+        let heading = head.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tasks'")).firstMatch
+        heading.tap()
+        XCTAssertTrue(waitUntil(6) { !row.exists }, "folded")
+        shot(app, "newtask-4-folded")
+        heading.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 6), "unfolded")
     }
 
     @MainActor private func siteProject() -> XCUIApplication {
@@ -206,9 +213,12 @@ extension SessionsTests {
         foot.tap()
         XCTAssertTrue(waitUntil(10) { app.cells["task-row-Check the 404 page"].exists }, "the list, with every task")
         shot(app, "alltasks-1-list"); dump(app, "alltasks-1-list")
-        let back = app.navigationBars.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'back' OR label == 'Website' OR label == 'Projects'")).firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 5), "a Back button"); back.tap()
-        XCTAssertTrue(app.cells["sessions.projectPage"].waitForExistence(timeout: 8), "Back returns to the project")
+        // iPhone: the list is pushed and Back returns. iPad / Mac: the list opens beside the project, which stays.
+        if !app.cells["sessions.projectPage"].isHittable {
+            let back = app.navigationBars.buttons.firstMatch
+            XCTAssertTrue(back.exists); back.tap()
+        }
+        XCTAssertTrue(app.cells["sessions.projectPage"].waitForExistence(timeout: 8), "the project is there again")
         shot(app, "alltasks-2-back")
     }
 
