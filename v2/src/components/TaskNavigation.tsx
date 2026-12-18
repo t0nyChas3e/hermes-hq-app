@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, Fragment } from 'react'
+import { useLayoutEffect, useRef, Fragment, type ReactNode } from 'react'
 import {
   Bot,
   CalendarDays,
@@ -41,6 +41,7 @@ export function TaskNavigation({
   switchView,
   launch,
   newList,
+  tile,
 }: {
   list: TaskList
   heading?: string
@@ -50,6 +51,8 @@ export function TaskNavigation({
   switchView: (view: TaskView) => void
   launch: (panel: 'goals' | 'suggestions') => void
   newList?: () => void
+  // A list's tile: its own colour, or the project's look when it is linked.
+  tile?: (section: NonNullable<TaskList['sections']>[number]) => ReactNode
 }) {
   const nav = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -83,7 +86,7 @@ export function TaskNavigation({
     item(
       `list:${l.id}`,
       l.name,
-      <List size={17} style={{ color: colors.get(l.color || '') }} />,
+      tile ? tile(l) : <List size={17} style={{ color: colors.get(l.color || '') }} />,
       counts.get(l.id),
     ),
   )

@@ -9,6 +9,7 @@ import {
   ListFilter,
   PanelLeft,
   ListChecks,
+  Folder,
   CircleCheck,
   ClipboardCheck,
   MessageCircle,
@@ -41,8 +42,10 @@ import { useTaskOrder } from './TaskOrder'
 import { TaskRow, priority, status } from './TaskRow'
 import type { Bot } from '../shared/types'
 import { useDetachAction } from '../utilityWindows'
-import { get, set, modal, guardWorkspace, selectBot, setDraft, startDraft, toast, useHQ } from '../store'
+import { get, set, modal, navigate, guardWorkspace, selectBot, setDraft, startDraft, toast, useHQ } from '../store'
 import { ReminderImport } from './ReminderImport'
+import { ListTile, lookOf, NewListFields, useProjectEntries, type NewListChoice } from './ProjectTaskLink'
+import { listLook, projectOfList } from '../shared/projectTasks'
 import { anchor, Menu, menuGroups, type Action, type MenuPoint, Button, Feedback, Row, Section, Select, Spinner, useMedia, useResource } from './ui'
 import './tasks.css'
 
@@ -76,6 +79,7 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
   const name = (id: string) => roster.get(id)?.name || id
   const data = useResource(() => window.hq.call('tasks', { profile }), [profile], true)
   const list = data.value
+  const projects = useProjectEntries(!!list?.projectLinks)
   const dates = useMemo(() => taskCalendar(language, zone), [language, zone, list])
   const { timezone } = dates
   const initial = get().workspace?.taskView
@@ -100,6 +104,7 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
   const [current, edit] = useState<HQTask>()
   const [linkDraft,setLink]=useState('')
   const [listName, nameList] = useState<string>()
+  const [listChoice, chooseList] = useState<NewListChoice>({ color: '' })
   const listing = listName !== undefined
   const [expanded, expand] = useState(false)
   const [fields, setFields] = useState<TaskFields>({})
@@ -131,6 +136,16 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
   const lists = list?.sections || []
   const activeView = view
   const section = lists.find((l) => 'list:' + l.id === activeView)
+  // "All Tasks, N ›" on a project page brought us to its list: Back and Escape return there.
+  const from = useHQ((s) => s.projectTasks)
+  const backTo = from && !from.open && section?.id === from.list ? from : undefined
+  function backToProject() {
+    if (!backTo) return
+    guardWorkspace(() => {
+      set({ projectTasks: { ...backTo, open: true } })
+      navigate('sessions', backTo.profile)
+    })
+  }
   const searching = !!query.trim()
   const logbook = activeView === 'logbook' && !searching
   const filtered = (list?.tasks || []).filter(
@@ -267,6 +282,7 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
     choose(undefined)
     keepLiteral(false)
     nameList(undefined)
+    chooseList({ color: '' })
     expand(!!task)
     setFields({})
     tags((task?.tags || []).join(', '))
@@ -284,6 +300,9 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
         event.preventDefault()
         if (selection) choose(undefined)
         else guardWorkspace(cancel)
+      } else if (backTo && !panel) {
+        event.preventDefault()
+        backToProject()
       }
     }
     window.addEventListener('hq-back', close)
@@ -302,6 +321,7 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
       reset()
       search('')
       focusWaiting(false)
+      set({ projectTasks: undefined })
       select(next)
       scrollToTop()
       pickDay(selectedDay)
@@ -398,15 +418,19 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
     fail('')
     try {
       if (listing && !toggle) {
+        const look = listChoice.project ? listLook(lookOf(listChoice.project.key)) : undefined
         const created = await window.hq.call('taskListCreate', {
           profile,
           rev: list!.rev,
           name: listName.trim(),
+          ...(listChoice.project ? { project: { key: listChoice.project.key, label: listChoice.project.label } } : {}),
+          ...(listChoice.color ? { color: listChoice.color } : {}),
+          ...(listChoice.project && lookOf(listChoice.project.key).symbol ? { icon: look!.icon } : {}),
         })
         reset()
         select(`list:${created.id}`)
         search('')
-        data.reloadWith({ ...list!, sections: [...lists, created] })
+        data.reloadWith({ ...list!, sections: [...lists.map((l) => (created.project && l.project?.key === created.project.key ? { ...l, project: undefined } : l)), { ...created, today: true }] })
         focus()
         toast('List created')
         return
@@ -556,7 +580,7 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
         )}
         {panel === 'goals' && <TaskGoals {...props} open={open} />}
         {panel === 'suggestions' && <Suggestions {...props} />}
-        {panel === 'list' && editingList && <TaskLists {...props} {...editingList} />}
+        {panel === 'list' && editingList && <TaskLists {...props} {...editingList} entries={projects.entries} archived={projects.archived} />}
       </div>
     )
   }
@@ -609,6 +633,17 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
         actions.push({ label: 'Select overdue', icon: ListChecks, action: () => beginSelection(groups[0].rows.slice(0, 200)) })
     }
     if (section) actions.push({ label: 'Edit list', icon: SlidersHorizontal, action: () => launch('list') })
+    const linkedProject = section?.project ? projectOfList(section, projects.entries) : undefined
+    if (section && linkedProject)
+      actions.push({
+        label: 'Open Project',
+        icon: Folder,
+        action: () =>
+          guardWorkspace(() => {
+            set({ projectTasks: { profile, key: linkedProject.key, label: linkedProject.label, list: section.id, open: true } })
+            navigate('sessions', profile)
+          }),
+      })
   }
   const utilities: Action[] = []
   if (list?.settings)
@@ -632,6 +667,7 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
       pending={pending}
       switchView={switchView}
       launch={launch}
+      tile={(s) => <ListTile section={s} entries={projects.entries} />}
       newList={
         listing
           ? undefined
@@ -769,6 +805,14 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
         )}
       {showSidebar && navigation}
       <div className="task-content">
+        {backTo && !current && !listing && !expanded && (
+          <div className="task-inline">
+            <button type="button" className="secondary" aria-label={'Back to ' + backTo.label} onClick={backToProject}>
+              <ChevronLeft size={16} />
+              {backTo.label}
+            </button>
+          </div>
+        )}
         {!current && (
           <>
             {selection && (
@@ -909,6 +953,17 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
                   </>
                 )}
               </div>
+            )}
+            {listing && list && (
+              <NewListFields
+                list={list}
+                entries={projects.entries}
+                archived={projects.archived}
+                name={listName ?? ''}
+                setName={nameList}
+                value={listChoice}
+                change={chooseList}
+              />
             )}
             {proposed && (
               <div className="task-inline task-preview">

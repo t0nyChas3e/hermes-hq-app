@@ -235,6 +235,11 @@ export function countTasks(open: HQTask[]): ProjectCounts {
   }
   return out
 }
+// What a project's tasks add to its header, pill and badge: nothing without a list.
+export function projectCounts(sections: TaskSection[], tasks: HQTask[], key: string, paths: string[] = []): ProjectCounts {
+  const list = listForProject(key, paths, sections)
+  return list ? countTasks(openTasks(list.id, tasks)) : noCounts
+}
 export const addCounts = (a: ProjectCounts, b: ProjectCounts): ProjectCounts => ({
   needs: a.needs + b.needs,
   ready: a.ready + b.ready,

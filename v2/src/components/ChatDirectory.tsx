@@ -2,6 +2,9 @@ import { MutedBot } from './BotMute'
 import { readDraftTitle } from '../draftTitle'
 import {ProjectReview} from './ProjectReview'
 import {ProjectOptions} from './ProjectOptions'
+import {ProjectTasks} from './ProjectTasks'
+import {useTaskStore} from './ProjectTaskLink'
+import {countWords,hasCounts,noCounts,parseView,projectCounts,viewHidden,type ProjectEntry} from '../shared/projectTasks'
 import { ProjectIconButton } from './ProjectIconPicker'
 import {orderedGroups,useSessionFilters,sessionFolder,sessionOrder,statusOf,details,metrics} from './SessionView'
 import {useChatMenu} from './SessionMenu'
@@ -362,6 +365,18 @@ export function ChatProjects({bot, workspace = false}:{bot:Bot; workspace?:boole
  const group=projects.get(key)
  const selected=group?.find(r=>r.profile===bot.id)??group?.[0]
  const defaultBot=string(record(p.projectBots)[key])
+// Task lists link to projects by key; every project page and row reads the same shared list.
+const tasks=useTaskStore(bot.id)
+const taskProjects:ProjectEntry[]=[...projects].map(([k,holders])=>({key:k,label:holders[0].item.name,
+  paths:[...new Set(holders.flatMap(h=>[h.item.primary_path,...(h.item.folders?.map(f=>f.path)??[])]).filter((v):v is string=>!!v))]}))
+const taskProject=taskProjects.find(e=>e.key===key)
+const taskCounts=(k:string)=>tasks.supported&&tasks.list&&!viewHidden(parseView(record(p.projectTaskViews)[k]))?projectCounts(tasks.list.sections??[],tasks.list.tasks,k,taskProjects.find(e=>e.key===k)?.paths):noCounts
+// Coming back from All Tasks: open the project it came from, with the foot focused.
+const comeback=useHQ(s=>s.projectTasks?.open?s.projectTasks.key:undefined)
+useEffect(()=>{
+  if(!comeback||!list.value)return
+  pick(comeback);set({projectTasks:{...get().projectTasks!,open:false,focus:comeback}})
+},[comeback,!!list.value])
  const term = q.trim().toLowerCase()
  const filtered = [...projects].filter(([k, holders]) =>
    [k, ...holders.flatMap(h => [h.item.name, h.item.description, h.profile])].some(t => t?.toLowerCase().includes(term)),
@@ -488,7 +503,15 @@ export function ChatProjects({bot, workspace = false}:{bot:Bot; workspace?:boole
     onClick={()=>pref({projectDone:{...get().prefs.projectDone,[id]:!completed}})}/>
  </div>
  }
- const star = (id: string) => save({favoriteProjects: toggle(favorites, id)})
+ const openChats=entries.filter(r=>!r.completed)
+const moreChats=Array.from(chats.value?.results.values()??[]).some(r=>r.more)&&limit<500
+const chatList=<>
+    {openChats.map(render)}
+    {moreChats&&<Row action={()=>more(n=>Math.min(n+50,500))}>Load more chats</Row>}
+</>
+// The Tasks block sits between the project's name and its chats, but only where it can show.
+const showTasks=!!taskProject&&tasks.supported&&!viewHidden(parseView(record(p.projectTaskViews)[key]))
+const star = (id: string) => save({favoriteProjects: toggle(favorites, id)})
  const projectRow = ([id, holders]: [string, Holder[]]) => {
    const name = holders[0].item.name
    const favorite = favorites.includes(id)
@@ -496,7 +519,7 @@ export function ChatProjects({bot, workspace = false}:{bot:Bot; workspace?:boole
      <Row
        leading={<ProjectLook id={id}/>}
        action={() => { pick(id); more(32); fail(''); ask(false) }}
-       detail={holders.map(h => '@' + h.profile).join(', ')}
+       detail={[holders.map(h => '@' + h.profile).join(', '),countWords(taskCounts(id))].filter(Boolean).join(' · ')}
        right={record(p.projectNotify)[id] === 'mute' ? <BellOff size={15} role="img" aria-label="Project muted"/> : undefined}
      >{name}</Row>
      <Button plain icon={Star} size={15} className="command-star" aria-pressed={favorite}
@@ -530,12 +553,16 @@ export function ChatProjects({bot, workspace = false}:{bot:Bot; workspace?:boole
    </div>
    <Section title={<span className="project-heading">
      <ProjectIconButton key={key} id={key} name={selected.item.name}/>{selected.item.name}
-   </span>} action={botIds.size>1?<small>{botIds.size} Bots</small>:undefined}>
+   </span>} action={botIds.size>1||hasCounts(taskCounts(key))?<small>{[botIds.size>1&&botIds.size+' Bots',countWords(taskCounts(key))].filter(Boolean).join(' · ')}</small>:undefined}>
     <Row icon={SquarePen} action={!readOnly?()=>start(choice):undefined}>New project chat</Row>
     {choosing&&[...new Set(group?.map(h=>h.profile))].map(profile=><Row key={profile} action={()=>start(profile)}>Start with @{profile}</Row>)}
-    {entries.filter(r=>!r.completed).map(render)}
-    {Array.from(chats.value?.results.values()??[]).some(r=>r.more)&&limit<500&&<Row action={()=>more(n=>Math.min(n+50,500))}>Load more chats</Row>}
+    {!showTasks&&chatList}
    </Section>
+   {showTasks&&<>
+    <ProjectTasks key={'tasks:'+key} profile={bot.id} store={tasks} project={taskProject} entries={taskProjects}/>
+    {(openChats.length>0||moreChats)&&<Section>{chatList}</Section>}
+   </>}
+
    {entries.some(r=>r.completed)&&<Section title="Done">{entries.filter(r=>r.completed).map(render)}</Section>}
    <Feedback {...chats}/>
    {!!merged.value?.failures.length&&<p className="session-index-note">Merge status unavailable for {merged.value.failures.map(v=>'@'+v).join(', ')}.</p>}
@@ -543,7 +570,8 @@ export function ChatProjects({bot, workspace = false}:{bot:Bot; workspace?:boole
    <Section title="Project options">
     <Row right={<Select label="Default Bot" value={choice} options={[['ask','Ask every time'],...bots.filter(b=>botIds.has(b.id)).map(b=>[b.id,b.name] as [string,string])]}
       change={id=>{save({projectBots:{...record(p.projectBots),[key]:id}});ask(false);fail('')}}/>}>Default Bot</Row>
-    <ProjectOptions key={key} id={key} name={selected.item.name} profile={botIds.has(choice)?choice:selected.profile}/>
+    <ProjectOptions key={key} id={key} name={selected.item.name} profile={botIds.has(choice)?choice:selected.profile}
+     tasks={taskProject?{profile:bot.id,store:tasks,project:taskProject,entries:taskProjects}:undefined}/>
     {key.startsWith('/')&&key!=='/'&&<ProjectReview key={'repo:'+key+selected.profile} folders={[...selected.item.folders?.map(r=>r.path)??[],...chats.value?.results.get(selected.profile)?.folders??[]]} profile={selected.profile} project={key}/>}
     {!remote&&<Row icon={FolderOpen} action={()=>void files()} detail={selected.item.primary_path}>Project files</Row>}
     <Row icon={Star} action={()=>star(key)}>{favorites.includes(key)?'Remove from favorites':'Add to favorites'}</Row>

@@ -607,3 +607,69 @@
 .tasks-workspace .task-attachments > .task-inline {
   margin-block: var(--gap-compact);
 }
+
+/* A project page's Tasks block: the Tasks page's rows in a Section, plus its own heading, filter and link prompt. */
+.project-tasks-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+}
+.project-tasks-fold:disabled {
+  color: inherit;
+  cursor: default;
+}
+.project-tasks-fold svg {
+  transition: transform var(--motion-quick, 0.15s);
+}
+.project-tasks-fold svg.folded {
+  transform: rotate(-90deg);
+}
+.project-tasks-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.project-tasks .task-quick {
+  padding: 8px 10px;
+}
+.project-tasks .feedback {
+  margin: 0;
+  border-radius: 0;
+}
+.project-tasks .task-row + .row,
+.project-tasks .task-row + .project-tasks-foot,
+.project-tasks .project-tasks-note,
+.project-tasks .project-task-prompt {
+  border-top: 1px solid var(--stroke);
+}
+.project-tasks-note {
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--muted);
+  font-size: var(--type-caption);
+}
+.project-tasks-note + .project-tasks-foot {
+  border-top: 1px solid var(--stroke);
+}
+.project-task-prompt {
+  flex-wrap: wrap;
+}
+.project-task-prompt .row-body {
+  min-width: 12ch;
+}
+.project-task-others {
+  flex-basis: 100%;
+  text-align: left;
+  color: var(--accent);
+  font-size: var(--type-caption);
+  padding: 0;
+}
+.project-link-list {
+  display: grid;
+}
+.project-link-list .row {
+  cursor: pointer;
+}
