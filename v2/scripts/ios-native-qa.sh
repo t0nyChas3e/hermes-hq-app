@@ -34,7 +34,9 @@ work="$(mktemp -d /tmp/hqb-native-qa.XXXXXXXX)"
 type="${HQ_SIM_DEVICE:-com.apple.CoreSimulator.SimDeviceType.iPhone-16}"
 device="$(xcrun simctl create "HQ Bot Preview $(basename "$work")" "$type" "$runtime")"
 gateway=""
+tasks_server=""
 cleanup() {
+  if [[ -n "$tasks_server" ]]; then kill "$tasks_server" >/dev/null 2>&1 || true; fi
   if [[ -n "$gateway" ]]; then
     kill "$gateway" >/dev/null 2>&1 || true
     wait "$gateway" >/dev/null 2>&1 || true
@@ -106,6 +108,22 @@ fi
 if [[ "${HQ_SIM_MORE:-0}" == 1 || "${HQ_SIM_UPDATES:-0}" == 1 ]]; then
   echo "${HQ_SIM_APPEARANCE:-light}" > UITests/more.txt
   if [[ "${HQ_SIM_UPDATES:-0}" == 1 ]]; then touch UITests/updates.txt; fi
+fi
+if [[ "${HQ_SIM_PROJECT_TASKS:-0}" == 1 || "${HQ_SIM_PROJECT_TASKS:-0}" == real ]]; then
+  # The project page's Tasks block. 1 = the fictional add-on in gateway.py, real = the real hermes-hq-push routes
+  # (HQ_TASKS_PYTHON, HQ_TASKS_SERVER) as a throwaway local server behind the same fixture.
+  echo "${HQ_SIM_APPEARANCE:-light}" > UITests/project-tasks.txt
+  # HQ_SIM_TYPE=UICTContentSizeCategoryAccessibilityL (large type) or any other content size category.
+  if [[ -n "${HQ_SIM_TYPE:-}" ]]; then echo "$HQ_SIM_TYPE" > UITests/project-tasks-type.txt; fi
+  if [[ "$HQ_SIM_PROJECT_TASKS" == real ]]; then
+    tasks_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+    mkdir -p "$work/tasks-data"
+    "${HQ_TASKS_PYTHON:-$HOME/Projects/hq/.venv/bin/python}" "${HQ_TASKS_SERVER:-$HOME/Projects/hq/proposals/tasks-projects-link/e2e/real_plugin_server.py}" \\
+      "$tasks_port" "$work/tasks-data" > tasks-server.log 2>&1 &
+    tasks_server=$!
+    for _ in $(seq 50); do curl -sf -m2 "http://127.0.0.1:$tasks_port/api/plugins/hermes-hq-push/tasks" >/dev/null && break; sleep 0.3; done
+    export HQN_TASKS_UPSTREAM="http://127.0.0.1:$tasks_port"
+  fi
 fi
 if [[ "${HQ_SIM_SESSIONS:-0}" == 1 ]]; then
   echo "${HQ_SIM_APPEARANCE:-light}" > UITests/sessions.txt
@@ -305,6 +323,21 @@ if "question.resolve" in methods or any(method.endswith(".approval.resolve") for
     raise SystemExit("An OpenClaw request was answered without a decision.")
 if methods.intersection({"update.run", "update.hold", "plugins.install", "plugins.setEnabled", "plugins.uninstall", "skills.install", "skills.update"}):
     raise SystemExit("Browsing the OpenClaw marketplace changed an installation.")
+PYTHON
+elif [[ "$result" == 0 && -f UITests/project-tasks.txt ]]; then
+  # Read the kept lists and tasks from the add-on, not from the app.
+  python3 -B - "$port" <<'PYTHON'
+import http.client, json, sys
+gateway = http.client.HTTPConnection("127.0.0.1", int(sys.argv[1]), timeout=5)
+gateway.request("GET", "/__fixture/project-tasks")
+kept = json.load(gateway.getresponse())
+print("kept by the add-on:", json.dumps(kept))
+lists = dict(kept["sections"])
+want = {"Studio renovation": "/fixture/studio", "Brand refresh": "/fixture/brand",
+        "Summer trip": "/fixture/trip", "Print run": "/fixture/print"}
+wrong = {name: lists.get(name) for name, key in want.items() if lists.get(name) != key}
+if wrong:
+    raise SystemExit(f"The add-on does not hold the project links the journeys made: {wrong}")
 PYTHON
 elif [[ "$result" == 0 && ( -f UITests/parity.txt || -f UITests/name-chat.txt || -f UITests/setup.txt || -f UITests/page-inputs.txt || -f UITests/questions.txt || -f UITests/more.txt || -f UITests/gbrain.txt ) ]]; then
   # Check the fixture's history, including hidden turns that have no user bubble.
