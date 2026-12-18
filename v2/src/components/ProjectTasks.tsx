@@ -53,6 +53,11 @@ export function useProjectView(key: string) {
   return [view, save] as const
 }
 
+// A load that failed is told apart from "no list" only for a project that has shown one here before.
+export function useWasLinked(key: string) {
+  return useDeviceList('linked')[0].includes(key)
+}
+
 // "Show Tasks": the way back from Hidden, in the project's options.
 export function ShowTasksRow({ project }: { project: ProjectEntry }) {
   const [view, save] = useProjectView(project.key)

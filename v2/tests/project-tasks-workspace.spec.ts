@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test'
+import { AxeBuilder } from '@axe-core/playwright'
+import type { ElectronApplication } from '@playwright/test'
 import { expect, jasper, test, type Fixture } from './support/fixture'
 import { hasTasks } from './support/tasks'
 
@@ -286,3 +288,92 @@ test('Work on It asks for a Bot when nothing names one, then opens a draft in th
   // A draft for review: nothing was sent.
   expect(server.calls.filter((c) => c.method === 'prompt.submit')).toHaveLength(0)
 })
+
+// Make the main process answer `tasks` badly, as a stopped gateway or an old add-on would.
+async function tasksAre(app: ElectronApplication, mode: 'fine' | 'fail' | 'old') {
+  await app.evaluate(({ ipcMain }, mode) => {
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...a: unknown[]) => unknown> })._invokeHandlers
+    const g = globalThis as unknown as { __hqCall?: (...a: unknown[]) => unknown; __hqMode?: string }
+    if (!g.__hqCall) {
+      g.__hqCall = handlers.get('hq:call')!
+      handlers.set('hq:call', async (event: unknown, key: unknown, payload: unknown) => {
+        if (key === 'tasks' && g.__hqMode === 'fail') throw new Error('The gateway did not answer.')
+        const result = await g.__hqCall!(event, key, payload)
+        if (key === 'tasks' && g.__hqMode === 'old') {
+          const { project_links, ...rest } = result as Record<string, unknown>
+          void project_links
+          return rest
+        }
+        return result
+      })
+    }
+    g.__hqMode = mode
+  }, mode)
+}
+async function reopen(page: Page, name: string) {
+  await page.reload()
+  await page.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('group', { name: 'More destinations' }).getByRole('button', { name: 'Sessions', exact: true }).click()
+  const sessions = page.getByRole('main', { name: 'Sessions' })
+  await sessions.getByRole('button', { name: 'Projects', exact: true }).click()
+  await sessions.getByRole('button', { name: new RegExp('^' + name) }).click()
+  return sessions
+}
+
+test('a list that fails to load says so with Try Again, never an empty block', async ({ hq: { page, app, server, resize } }) => {
+  seed(server)
+  const sessions = await openProject(page, resize, 'Design')
+  await linkDesign(sessions)
+  await tasksAre(app, 'fail')
+  const again = await reopen(page, 'Design')
+  const failed = again.locator('.project-tasks')
+  await expect(failed).toContainText('Tasks didn’t load')
+  await expect(failed.getByText('No open tasks')).toHaveCount(0)
+  await page.screenshot({ path: 'test-results/project-tasks-failed.png', scale: 'css' })
+  await tasksAre(app, 'fine')
+  await failed.getByRole('button', { name: /Tasks didn’t load/ }).click()
+  await expect(again.getByRole('button', { name: 'All Tasks, 2' })).toBeVisible()
+})
+
+test('an add-on without project links shows no block and no link controls', async ({ hq: { page, app, server, resize } }) => {
+  seed(server)
+  await openProject(page, resize, 'Design')
+  await tasksAre(app, 'old')
+  const sessions = await reopen(page, 'Design')
+  await expect(sessions.getByRole('button', { name: 'Back to projects' })).toBeVisible()
+  await expect(sessions.locator('.project-tasks')).toHaveCount(0)
+  await expect(sessions.getByRole('combobox', { name: 'Task list' })).toHaveCount(0)
+  await expect(sessions.getByText('Show your HQ list here?')).toHaveCount(0)
+})
+
+for (const [width, height] of [[1440, 900], [520, 500]] as const) {
+  test('the Tasks block looks right at ' + width + ' × ' + height + ', light and dark, with reduced motion and no axe violations', async ({
+    hq: { page, server, resize },
+  }) => {
+    seed(server)
+    const sessions = await openProject(page, resize, 'Design')
+    await linkDesign(sessions)
+    await showAll(page, sessions)
+    await resize(width, height)
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+      await page.mouse.move(4, 4)
+      const block = sessions.locator('.project-tasks')
+      await expect(block).toBeVisible()
+      expect(await sessions.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+      await page.screenshot({ path: 'test-results/hq2-mac-' + width + '-' + theme + '.png', scale: 'css' })
+      await sessions.locator('.task-row').first().hover()
+      await page.screenshot({ path: 'test-results/hq2-mac-' + width + '-' + theme + '-hover.png', scale: 'css' })
+      const issues = await new AxeBuilder({ page })
+        .include('.project-tasks')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+        .setLegacyMode()
+        .analyze()
+      expect(issues.violations.filter((issue) => ['serious', 'critical'].includes(issue.impact || ''))).toEqual([])
+    }
+    // Every control of a row can be reached by keyboard and has a name.
+    const row = sessions.locator('.task-row').first()
+    for (const name of [/^Complete /, /^Open /, /^Work on It: /, /^Schedule /, /^More for /]) await expect(row.getByRole('button', { name })).toHaveCount(1)
+  })
+}

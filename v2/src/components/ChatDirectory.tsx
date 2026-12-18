@@ -2,7 +2,7 @@ import { MutedBot } from './BotMute'
 import { readDraftTitle } from '../draftTitle'
 import {ProjectReview} from './ProjectReview'
 import {ProjectOptions} from './ProjectOptions'
-import {ProjectTasks} from './ProjectTasks'
+import {ProjectTasks,useWasLinked} from './ProjectTasks'
 import {useTaskStore} from './ProjectTaskLink'
 import {countWords,hasCounts,noCounts,parseView,projectCounts,viewHidden,type ProjectEntry} from '../shared/projectTasks'
 import { ProjectIconButton } from './ProjectIconPicker'
@@ -510,7 +510,8 @@ const chatList=<>
     {moreChats&&<Row action={()=>more(n=>Math.min(n+50,500))}>Load more chats</Row>}
 </>
 // The Tasks block sits between the project's name and its chats, but only where it can show.
-const showTasks=!!taskProject&&tasks.supported&&!viewHidden(parseView(record(p.projectTaskViews)[key]))
+const wasLinked=useWasLinked(key)
+const showTasks=!!taskProject&&(tasks.supported||(!!tasks.error&&!tasks.list&&wasLinked))&&!viewHidden(parseView(record(p.projectTaskViews)[key]))
 const star = (id: string) => save({favoriteProjects: toggle(favorites, id)})
  const projectRow = ([id, holders]: [string, Holder[]]) => {
    const name = holders[0].item.name
