@@ -10,7 +10,9 @@ export type TaskRef = { id: string; rev: number }
 export type ProjectLink = { key: string; label: string }
 // On read `project` is only present when the list is linked. On write `null`
 // unlinks and leaving it out keeps the saved link.
-export type TaskSection = { id: string; name: string; color?: string; today?: boolean; project?: ProjectLink | null }
+// `icon` is an SF Symbol name (the project's symbol when the list wears a project's look).
+export type TaskSection = { id: string; name: string; color?: string; icon?: string; today?: boolean; project?: ProjectLink | null }
+export const listIcon = (value: unknown) => (typeof value === 'string' && /^[a-z0-9.]{1,40}$/.test(value) ? value : undefined)
 const projectKeyMax = 512
 const projectLabelMax = 60
 // Same rule as the add-on's `_clean_project_link`, so the app never offers a

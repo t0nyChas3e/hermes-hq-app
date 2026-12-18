@@ -1,6 +1,7 @@
 import { record, string } from './identity'
 import {
   chatLink,
+  listIcon,
   projectLink,
   records,
   repeatRules,
@@ -114,8 +115,8 @@ export type TaskOps = {
   taskPage: [{ profile: string; id: string }, TaskPage]
   tasks: [{ profile: string }, TaskList]
   taskListCreate: [
-    { profile: string; rev: number; name: string; project?: ProjectLink },
-    { id: string; name: string; project?: ProjectLink },
+    { profile: string; rev: number; name: string; project?: ProjectLink; color?: string; icon?: string },
+    { id: string; name: string; project?: ProjectLink; color?: string; icon?: string },
   ]
   taskCreate: [{ profile: string; fields: TaskFields; timezone?: string }, HQTask]
   taskUpdate: [{ profile: string; id: string; rev: number; fields: TaskUpdate; timezone?: string }, HQTask]
@@ -276,9 +277,10 @@ export function normalizeTaskList(input: unknown): TaskList {
       ? data.sections.map(record).flatMap((s) => {
           const id = string(s.id),
             name = string(s.name),
-            project = projectLink(s.project)
+            project = projectLink(s.project),
+            icon = listIcon(s.icon)
           return id && name
-            ? [{ id, name, today: s.today !== false, ...(string(s.color) ? { color: string(s.color) } : {}), ...(project ? { project } : {}) }]
+            ? [{ id, name, today: s.today !== false, ...(string(s.color) ? { color: string(s.color) } : {}), ...(icon ? { icon } : {}), ...(project ? { project } : {}) }]
             : []
         })
       : undefined,

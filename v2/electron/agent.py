@@ -1893,6 +1893,10 @@ def shared_tasks(request, home, op):
             section = {"name": request["name"]} if creating else change["section"]
             if creating and request.get("project"):
                 section["project"] = request["project"]
+            if creating:
+                for key in ("color", "icon"):   # a new list can wear a project's colour and symbol
+                    if request.get(key):
+                        section[key] = request[key]
             if "project" in section and (section["project"] or not creating):
                 # Linking is the add-on's own write; an older add-on would drop the key without a word.
                 require(hasattr(tasks, "_clean_project_link") and hasattr(tasks, "_one_list_per_project"),
@@ -1919,7 +1923,7 @@ def shared_tasks(request, home, op):
             store._save_sections(db, sections)
             store._bump_rev(db)
         if creating:
-            return {"id": entry["id"], "name": entry["name"], **({"project": entry["project"]} if entry.get("project") else {})}
+            return {"id": entry["id"], "name": entry["name"], **{k: entry[k] for k in ("project", "color", "icon") if entry.get(k)}}
         return snapshot()
 
     try:

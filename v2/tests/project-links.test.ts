@@ -48,6 +48,9 @@ test('the list change keeps, sets or clears the link and refuses a malformed one
   assert.equal((change({ project: null }) as any).section.project, null)
   assert.throws(() => change({ project: { key: 'nowhere', label: 'x' } }), /project/)
   assert.throws(() => change({ project: 'Studio' }), /project/)
+  assert.equal('icon' in (kept.section as object), false, 'leaving the icon out keeps the saved symbol')
+  assert.equal((change({ icon: 'leaf' }) as any).section.icon, 'leaf')
+  assert.throws(() => change({ icon: 'Not An Icon' }), /icon/)
 })
 
 test(
@@ -84,8 +87,15 @@ test(
         /project/,
       )
 
+      // A new list can wear a project's colour and symbol, and keeps them through a rename.
+      const styled = await ops.taskListCreate({ ...request, rev: (await read()).rev, name: 'Garden tasks', color: 'teal', icon: 'leaf' })
+      assert.equal(styled.color, 'teal')
+      assert.equal(styled.icon, 'leaf')
+      await assert.rejects(ops.taskListCreate({ ...request, rev: (await read()).rev, name: 'Odd', color: 'plaid' }), /colour/)
+      await assert.rejects(ops.taskListCreate({ ...request, rev: (await read()).rev, name: 'Odd', icon: 'not an icon' }), /icon/)
+
       // A second list takes the same project: the new holder keeps it (1:1).
-      const second = await ops.taskListCreate({ ...request, rev: afterFirst.rev, name: 'Studio tasks', project: studio })
+      const second = await ops.taskListCreate({ ...request, rev: (await read()).rev, name: 'Studio tasks', project: studio })
       const moved = await read()
       assert.equal(moved.sections?.find((s) => s.id === first.id)?.project, undefined)
       assert.deepEqual(moved.sections?.find((s) => s.id === second.id)?.project, studio)
@@ -96,6 +106,8 @@ test(
         const section = now.sections!.find((s) => s.id === id)!
         return ops.taskChange({ ...request, change: { kind: 'section', rev: now.rev, section: { ...section, ...fields } } })
       }
+      const kept = await apply(styled.id, { name: 'Garden work' })
+      assert.equal(kept.sections?.find((s) => s.id === styled.id)?.icon, 'leaf')
       const renamed = await apply(second.id, { name: 'Studio work' })
       assert.deepEqual(renamed.sections?.find((s) => s.id === second.id)?.project, studio)
       await apply(first.id, { project: studio })

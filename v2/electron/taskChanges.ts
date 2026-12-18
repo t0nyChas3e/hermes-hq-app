@@ -2,6 +2,7 @@ import { serializeTaskFields } from '../src/shared/tasks'
 import {
   taskColors,
   validDay,
+  listIcon,
   projectLink,
   type TaskSection,
   type TaskChange,
@@ -139,6 +140,12 @@ export function taskChange(raw: TaskChange, known: (bot: string) => boolean): Ta
       )
       // Leaving `project` out keeps the saved link; null clears it.
       const section: TaskSection = { id: id(raw.section.id), name, color: color || '', today: raw.section.today !== false }
+      // Leaving `icon` out keeps the saved symbol.
+      if (raw.section.icon !== undefined) {
+        const icon = listIcon(raw.section.icon)
+        requireValid(raw.section.icon === '' || !!icon, 'Choose a list icon.')
+        section.icon = icon ?? ''
+      }
       if ('project' in raw.section) {
         const link = raw.section.project === null ? null : projectLink(raw.section.project)
         requireValid(link !== undefined, 'Choose a project with a folder or an id.')
