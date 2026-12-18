@@ -313,6 +313,27 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: HermesHQNative
         SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+  # [tasks-projects] The Sessions journeys alone, for the Mac Catalyst destination (the rest of UITests uses iOS-only calls:
+  # XCUIDevice.press, pinch). scripts/e2e-tasks-projects.sh with HQN_MAC=1 runs this one.
+  HermesHQNativeMacUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests/sessions
+        excludes: ["SessionsTests+Stress2.swift"]   # XCUIDevice.press is iOS only
+      - UITests/EndToEndTests.swift
+      - UITests/TabButtons.swift
+      - UITests/AppearancePage.swift
+      - UITests/ChatMoreRows.swift
+      - UITests/ipad/IPadSupport.swift
+    dependencies:
+      - target: HermesHQNative
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: HermesHQNative
+        SUPPORTS_MACCATALYST: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
 schemes:
   HermesHQNative:
     build:
@@ -332,3 +353,10 @@ schemes:
         HermesHQNativeUITests: [test]
     test:
       targets: [HermesHQNativeUITests]
+  HermesHQNativeMacUI:
+    build:
+      targets:
+        HermesHQNative: all
+        HermesHQNativeMacUITests: [test]
+    test:
+      targets: [HermesHQNativeMacUITests]

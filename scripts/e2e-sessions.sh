@@ -9,7 +9,7 @@
 #   fence), writes its invented credentials to
 #   build/fixtures/e2e-sessions.json (0600, never printed), passes that path as TEST_RUNNER_HQN_UI_CREDENTIALS and the
 #   screenshot folder as TEST_RUNNER_HQN_SHOTS_DIR (default .build/shots), runs
-#   -only-testing:HermesHQNativeUITests/SessionsTests (HQN_SESSIONS_ONLY="testSwipes,…" narrows it) with derived data
+#   -only-testing:${HQN_TARGET:-HermesHQNativeUITests}/SessionsTests (HQN_SESSIONS_ONLY="testSwipes,…" narrows it) with derived data
 #   in ${HQN_DD:-.build/DerivedData}, and stops the fixture it started.
 #   Use this stream's own simulator (HQN-sessions 053BFB07-4BC1-40C3-8FC4-74BD48EC66A0).
 set -e
@@ -45,17 +45,25 @@ echo "sessions fixture on 127.0.0.1:$PORT (pid $FIXTURE_PID)"
 ALLOWANCE=${HQN_SESSIONS_ALLOWANCE:-900}; [[ $SEED == big || ${HQN_SESSIONS_DROPS:-0} -gt 20 ]] && ALLOWANCE=${HQN_SESSIONS_ALLOWANCE:-1500}
 ONLY=()
 if [[ -n "$HQN_SESSIONS_ONLY" ]]; then
-  for t in ${(s:,:)HQN_SESSIONS_ONLY}; do ONLY+=(-only-testing:HermesHQNativeUITests/SessionsTests/$t); done
+  for t in ${(s:,:)HQN_SESSIONS_ONLY}; do ONLY+=(-only-testing:${HQN_TARGET:-HermesHQNativeUITests}/SessionsTests/$t); done
 else
-  ONLY=(-only-testing:HermesHQNativeUITests/SessionsTests)
+  ONLY=(-only-testing:${HQN_TARGET:-HermesHQNativeUITests}/SessionsTests)
+fi
+# HQN_ADHOC=1 (the Mac Catalyst run, no signing certificate): build unsigned, sign ad hoc, then test without building.
+VERB=test
+if [[ -n $HQN_ADHOC ]]; then
+  xcodebuild -project HermesHQNative.xcodeproj -scheme ${HQN_SCHEME:-HermesHQNativeUI} -destination "${HQN_DESTINATION}" \
+    -derivedDataPath $DD build-for-testing ${=HQN_XCARGS} > build/last-e2e-build.log 2>&1 || { tail -20 build/last-e2e-build.log; exit 65; }
+  for app in $DD/Build/Products/Debug-maccatalyst/*.app; do codesign --force --deep -s - "$app" >/dev/null 2>&1 || echo "codesign failed: $app"; done
+  VERB=test-without-building
 fi
 TEST_RUNNER_HQN_UI_CREDENTIALS=$PWD/$CREDS TEST_RUNNER_HQN_SHOTS_DIR=$SHOTS TEST_RUNNER_HQN_SESSIONS_SEED=$SEED \
   TEST_RUNNER_HQN_SESSIONS_DARK=${HQN_SESSIONS_DARK:-0} TEST_RUNNER_HQN_SESSIONS_DROPS=${HQN_SESSIONS_DROPS:-} \
-  xcodebuild -project HermesHQNative.xcodeproj -scheme HermesHQNativeUI \
-  -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath $DD test -test-timeouts-enabled YES \
-  -collect-test-diagnostics never \
+  xcodebuild -project HermesHQNative.xcodeproj -scheme ${HQN_SCHEME:-HermesHQNativeUI} \
+  -destination "${HQN_DESTINATION:-platform=iOS Simulator,id=$SIM}" -derivedDataPath $DD $VERB -test-timeouts-enabled YES \
+  ${=HQN_XCARGS} -collect-test-diagnostics never \
   -default-test-execution-time-allowance $ALLOWANCE -maximum-test-execution-time-allowance $ALLOWANCE $ONLY > build/last-e2e-sessions.log 2>&1 && STATUS=0 || STATUS=$?
-RESULT=$(ls -td $DD/Logs/Test/Test-HermesHQNativeUI-*.xcresult | head -1)
+RESULT=$(ls -td $DD/Logs/Test/Test-${HQN_SCHEME:-HermesHQNativeUI}-*.xcresult | head -1)
 python3 scripts/e2e-summary.py "$RESULT" || grep -E "error:|failed" build/last-e2e-sessions.log | tail -20
 FENCE=$(curl -s -m 5 http://127.0.0.1:$PORT/__fixture/stats | python3 -c "import json,sys; f=json.load(sys.stdin)['fence']; print('on=%s accepted=%s refused=%s' % (f['on'], f['accepted'], f['refused']))" 2>&1)
 echo "session edits (revision fence): $FENCE"
