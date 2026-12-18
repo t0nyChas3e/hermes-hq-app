@@ -682,7 +682,7 @@
   justify-content: center;
   min-height: var(--action-height);
   min-width: var(--action-height);
-  border-radius: var(--radius-control, 6px);
+  border-radius: var(--radius-small);
   color: var(--muted);
 }
 .task-row .task-work:hover,
