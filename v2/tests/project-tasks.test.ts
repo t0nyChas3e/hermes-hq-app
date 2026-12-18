@@ -27,8 +27,8 @@ test('the default view stores nothing and nothing stored is the default', () => 
 })
 
 test('strings written by the Swift codec read the same here, and ours match them', () => {
-  // The first two are asserted by the Swift ProjectTaskViewTests. The rest are what its `raw` writes
-  // (parts in the order show, sort, who, tag; defaults left out).
+  // Every string here was produced by compiling and running the Swift ProjectTaskView.swift (its `raw` and
+  // `init(raw:)`) on the same choices, 18 Dec 2026.
   const fixtures: [string, ProjectTaskView][] = [
     ['show=hidden', view('hidden')],
     ['show=all', view('all')],
