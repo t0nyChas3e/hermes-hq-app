@@ -213,3 +213,76 @@ test('the list editor has a Project field and New List can pick a project, a col
   await expect(sessions.getByRole('combobox', { name: 'Task list' }).locator('option:checked')).toHaveText('Studio')
   await expect(sessions.getByRole('status').filter({ hasText: 'No open tasks' })).toBeVisible()
 })
+
+async function showAll(page: Page, sessions: ReturnType<Page['locator']>) {
+  await sessions.getByRole('button', { name: 'Filter and sort tasks' }).click()
+  await page.getByRole('menuitem', { name: /^Show/ }).click()
+  await page.getByRole('menuitemradio', { name: /^All Open/ }).click()
+}
+
+test('a row has Work on It and a menu on hover, ↑ ↓ move, Space ticks with Undo, Snooze reschedules', async ({
+  hq: { page, server, resize },
+}) => {
+  seed(server)
+  const sessions = await openProject(page, resize, 'Design')
+  await linkDesign(sessions)
+  await showAll(page, sessions)
+  const rows = sessions.locator('.task-row')
+  await expect(rows).toHaveCount(2)
+  const first = sessions.getByRole('button', { name: 'Open Print the review drawings' })
+  const second = sessions.getByRole('button', { name: 'Open Pick up the samples' })
+  // Hidden until hover or focus, then both are there (and in the ⋯ menu).
+  const work = sessions.getByRole('button', { name: 'Work on It: Print the review drawings' })
+  await expect(work).toHaveCSS('opacity', '0')
+  await rows.first().hover()
+  await expect(work).toHaveCSS('opacity', '1')
+  await page.screenshot({ path: 'test-results/project-tasks-hover.png', scale: 'css' })
+  await first.focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(second).toBeFocused()
+  await page.keyboard.press('ArrowUp')
+  await expect(first).toBeFocused()
+  // Escape leaves the list for the block's own controls.
+  await page.keyboard.press('Escape')
+  await expect(first).not.toBeFocused()
+  // Right-click gives the same actions as ⋯.
+  await first.click({ button: 'right' })
+  const menu = page.getByRole('menu')
+  await expect(menu.getByRole('menuitem')).toHaveText([/Complete/, /Snooze/, /Work on It/, /Open Task/])
+  await page.screenshot({ path: 'test-results/project-tasks-menu.png', scale: 'css' })
+  await menu.getByRole('menuitem', { name: /^Snooze/ }).click()
+  await page.getByRole('menuitem', { name: /^Tomorrow/ }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Scheduled for' })).toBeVisible()
+  // Space ticks the focused task off; Undo brings it back.
+  await second.focus()
+  await page.keyboard.press('Space')
+  const toast = page.getByRole('status').filter({ hasText: 'Task completed' })
+  await expect(toast).toBeVisible()
+  await expect(sessions.getByRole('button', { name: 'Open Pick up the samples' })).toHaveCount(0)
+  await toast.getByRole('button', { name: 'Undo' }).click()
+  await expect(sessions.getByRole('button', { name: 'Open Pick up the samples' })).toBeVisible()
+  // ⋯ on the row opens the same menu.
+  await sessions.getByRole('button', { name: 'More for Pick up the samples' }).click()
+  await expect(page.getByRole('menuitem', { name: /^Work on It/ })).toBeVisible()
+})
+
+test('Work on It asks for a Bot when nothing names one, then opens a draft in the project folder', async ({
+  hq: { page, server, resize },
+}) => {
+  seed(server)
+  const sessions = await openProject(page, resize, 'Design')
+  await linkDesign(sessions)
+  await showAll(page, sessions)
+  await sessions.getByRole('button', { name: 'More for Print the review drawings' }).click()
+  await page.getByRole('menuitem', { name: /^Work on It/ }).click()
+  const ask = page.getByRole('menu')
+  await expect(ask).toContainText('Work on It with…')
+  await page.screenshot({ path: 'test-results/project-tasks-ask-bot.png', scale: 'css' })
+  await ask.getByRole('menuitem', { name: /Jasper/ }).click()
+  await expect(page.locator('#composer')).toHaveValue(/About my task “Print the review drawings”/)
+  const made = server.calls.filter((c) => c.method === 'session.create')
+  expect(made).toHaveLength(1)
+  expect(made[0].params).toMatchObject({ cwd: '/work/Design', hidden: true })
+  // A draft for review: nothing was sent.
+  expect(server.calls.filter((c) => c.method === 'prompt.submit')).toHaveLength(0)
+})

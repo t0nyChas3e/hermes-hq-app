@@ -130,3 +130,15 @@ test('a task chat starts in a folder only when it is the folder of the project t
   await refuse(lists({key:'id:atlas/p1',label:'Notes'}),{cwd:'id:atlas/p1'})    // project without a folder
   await assert.rejects(taskChats({...service(lists()),list:async()=>normalizeTaskList({rev:4,tasks:[{...filed,section:null}],sections:[]})})(ask),/linked to that project/)
 })
+
+test('a personal task may open with the project’s Bot only in the folder its list is linked to',async()=>{
+  const personal={id:'t1',rev:4,title:'Print the plans',status:'open',who:'me',section:'design'}
+  const list=(project?:{key:string;label:string})=>async()=>normalizeTaskList({rev:4,tasks:[personal],sections:[{id:'design',name:'Design',...(project?{project}:{})}]})
+  const service={owner:()=>'one',list:list({key:'/work/Design',label:'Design'}),create:async()=>({...confirmation,info:{...confirmation.info,title:'Task: Print the plans · t1'}}),
+    link:async()=>({...task,who:'me' as const,bot:null,chat:{profile:'atlas',session_id:'fresh'}})}
+  const ask={profile:'jasper',id:'t1',rev:4,bot:'atlas'}
+  await assert.rejects(taskChats(service)(ask),/changed/)
+  await assert.rejects(taskChats(service)({...ask,cwd:'/elsewhere'}),/not linked/)
+  await assert.rejects(taskChats({...service,list:list()})({...ask,cwd:'/work/Design'}),/not linked/)
+  assert.equal((await taskChats(service)({...ask,cwd:'/work/Design'})).chat?.profile,'atlas')
+})

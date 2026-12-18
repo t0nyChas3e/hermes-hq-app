@@ -1968,7 +1968,10 @@ def shared_tasks(request, home, op):
             personal = bool(task and task.get("who") == "me")
             if personal:
                 choices = ((task.get("source") or {}).get("profile"), task.get("created_by"), "default")
-                require(bot in choices and bot != "you", "Review the Bot that captured this task.")
+                # In a linked project's folder the project's own Bot may take it (the window checked the folder).
+                project = ((next((x for x in store.get_sections() if x.get("id") == task.get("section")), None) or {}).get("project") or {}).get("key")
+                require(bot != "you" and (bot in choices or (project and project == request.get("cwd") and not task.get("chat"))),
+                        "Review the Bot that captured this task.")
             require(task and task["rev"] == request["rev"] and (personal or task.get("bot") == bot) and
                     task["status"] != "done" and
                     (task.get("chat") or {}).get("profile") != bot,

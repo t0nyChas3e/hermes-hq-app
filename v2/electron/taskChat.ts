@@ -65,7 +65,7 @@ export function taskChats(services:Services) {
           fresh.message_count!==0 || fresh.running || fresh.pending?.length || fresh.prompts?.length ||
           fresh.messages?.length || fresh.open_requests?.length || fresh.info?.archived)
         throw Error('Could not confirm an empty task chat. No request was sent.')
-      const saved=await services.link({profile,id,rev,bot,session_id:sid})
+      const saved=await services.link({profile,id,rev,bot,session_id:sid,...(cwd===undefined?{}:{cwd})})
       verify()
       if (saved.id!==id || (saved.who!=='me' && saved.bot!==bot) || saved.chat?.profile!==bot || saved.chat.session_id!==sid)
         throw Error(changed)

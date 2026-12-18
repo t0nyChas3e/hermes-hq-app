@@ -6,7 +6,7 @@ import { taskDates } from '../src/shared/taskViews'
 import {
   addPlan, allTasksWords, blockRows, countTasks, countWords, emptyWords, filtered, holderOf, linkPrompt, linking,
   listForProject, listLook, nameMatches, newListFields, openTags, parseView, picks, projectOfList, sorted, standardView,
-  viewHidden, viewString, type ProjectEntry, type ProjectTaskView,
+  viewHidden, viewString, workBot, type ProjectEntry, type ProjectTaskView,
 } from '../src/shared/projectTasks'
 
 // Noon, 14 Dec 2026. The cases and strings below are the ones the iPhone and
@@ -217,4 +217,17 @@ test('a new list wears the project’s look, its name stops at 60 and the colour
 test('the choice travels with the other project prefs under the iPhone’s key', async () => {
   const { sessionKeys } = await import('../src/shared/sync')
   assert.ok(sessionKeys.has('projectTaskViews'))
+})
+
+test('Work on It picks the task’s Bot, then the list’s, then the project’s, else asks', () => {
+  const have = (...ids: string[]) => (id: string) => ids.includes(id)
+  const personal = task('p')
+  assert.deepEqual(workBot(task('a', { who: 'bot', bot: 'atlas' }), have('jasper'), 'jasper', 'jasper'), { bot: 'atlas', own: true })
+  assert.deepEqual(workBot({ ...personal, chat: { profile: 'sage', session_id: 's' } }, have(), 'jasper'), { bot: 'sage', own: true })
+  assert.deepEqual(workBot({ ...personal, sourceProfile: 'cove' }, have('cove', 'jasper'), 'jasper', 'atlas'), { bot: 'cove', own: true })
+  assert.deepEqual(workBot({ ...personal, sourceProfile: 'gone' }, have('jasper', 'atlas'), 'jasper', 'atlas'), { bot: 'jasper', own: false })
+  assert.deepEqual(workBot(personal, have('atlas'), undefined, 'atlas'), { bot: 'atlas', own: false })
+  assert.equal(workBot(personal, have(), undefined, 'atlas'), undefined)
+  assert.equal(workBot(personal, have('atlas')), undefined)
+  assert.equal(workBot(task('a', { who: 'bot', bot: null }), have('atlas'), 'atlas', 'atlas'), undefined)
 })
