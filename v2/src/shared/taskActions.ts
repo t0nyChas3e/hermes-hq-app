@@ -20,11 +20,11 @@ export function projectLink(value: unknown): ProjectLink | undefined {
   const key = string(raw.key).trim()
   if (!key || key.length > projectKeyMax || !(/^[/~]/.test(key) || /^.:[\\/]/.test(key) || key.startsWith('id:')))
     return
-  const label = string(raw.label).trim().slice(0, projectLabelMax) || key.replace(/[/\\]+$/, '').split(/[/\\]/).pop()!.slice(0, projectLabelMax)
+  const label = string(raw.label).trim().slice(0, projectLabelMax) || key.replace(/[\\/]+$/, '').split(/[\\/]/).pop()!.slice(0, projectLabelMax)
   return label ? { key, label } : undefined
 }
 // A project key that names a real folder a chat can start in.
-export const projectFolder = (key: string) => /^\//.test(key) || /^[A-Za-z]:[\\/]/.test(key)
+export const projectFolder = (key: string) => key.startsWith('/') || /^[A-Za-z]:[\\/]/.test(key)
 export type TaskPreferences = {
   enabled: boolean
   goals: boolean
