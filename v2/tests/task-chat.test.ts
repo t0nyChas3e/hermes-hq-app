@@ -135,7 +135,7 @@ test('a personal task may open with the project’s Bot only in the folder its l
   const personal={id:'t1',rev:4,title:'Print the plans',status:'open',who:'me',section:'design'}
   const list=(project?:{key:string;label:string})=>async()=>normalizeTaskList({rev:4,tasks:[personal],sections:[{id:'design',name:'Design',...(project?{project}:{})}]})
   const service={owner:()=>'one',list:list({key:'/work/Design',label:'Design'}),create:async()=>({...confirmation,info:{...confirmation.info,title:'Task: Print the plans · t1'}}),
-    link:async()=>({...task,who:'me' as const,bot:null,chat:{profile:'atlas',session_id:'fresh'}})}
+    link:async()=>({...task,id:'t1',who:'me' as const,bot:null,chat:{profile:'atlas',session_id:'fresh'}})}
   const ask={profile:'jasper',id:'t1',rev:4,bot:'atlas'}
   await assert.rejects(taskChats(service)(ask),/changed/)
   await assert.rejects(taskChats(service)({...ask,cwd:'/elsewhere'}),/not linked/)
