@@ -27,13 +27,13 @@ import Testing
     @Test func aJustMadeTaskStaysUnderTodayAndNeedsYou() {
         let open = [task("a", due: "2026-12-14"), task("fresh"), task("b", due: "2026-12-20")]
         let standard = ProjectTaskView.standard
-        #expect(ids(ProjectTaskView.rows(open, view: standard, now: now, calendar: cal)) == ["a"], "an undated task is not today's")
-        let kept = ProjectTaskView.rows(open, view: standard, now: now, calendar: cal, keeping: ["fresh"])
+        #expect(ids(ProjectTasks.rows(open, view: standard, now: now, calendar: cal)) == ["a"], "an undated task is not today's")
+        let kept = ProjectTasks.rows(open, view: standard, now: now, calendar: cal, keeping: ["fresh"])
         #expect(Set(ids(kept)) == ["a", "fresh"], "what was just made stays, whatever the view")
-        #expect(ids(ProjectTaskView.rows(open, view: standard, now: now, calendar: cal, keeping: ["gone"])) == ["a"], "a kept id that is not open adds nothing")
+        #expect(ids(ProjectTasks.rows(open, view: standard, now: now, calendar: cal, keeping: ["gone"])) == ["a"], "a kept id that is not open adds nothing")
         // Full block: the kept task takes a row, it never pushes the others off the cap.
         let many = (1...5).map { task("t\($0)", due: "2026-12-14", position: Double($0)) } + [task("fresh")]
-        let full = ProjectTaskView.rows(many, view: standard, now: now, calendar: cal, keeping: ["fresh"])
+        let full = ProjectTasks.rows(many, view: standard, now: now, calendar: cal, keeping: ["fresh"])
         #expect(full.count == 3 && full.contains { $0.id == "fresh" })
     }
 
