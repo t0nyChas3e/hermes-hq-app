@@ -351,6 +351,8 @@ def upstream_call(method, path, body=None, query=''):
     except urllib.error.HTTPError as e:
         try: return e.code, json.loads(e.read() or b'{}')
         except Exception: return e.code, {'detail': 'error'}
+    except OSError:
+        return 503, {'detail': 'the add-on is down'}   # HQN_TASKS_DEAD runs
 
 def seed_tasks_upstream():
     # Wipe the real store's demo data, then file the same list and tasks through its own routes.

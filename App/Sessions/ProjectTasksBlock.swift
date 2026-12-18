@@ -24,6 +24,9 @@ final class ProjectTasksBlock {
         /// [tasks-projects] "Show your HQ list here?": a same-name list waits for this project (this page only).
         var prompt: ProjectLinkPrompt?
         var label: String = ""
+        /// A task needs you: the block stays open, and its heading has nothing to fold (a tap used to store a fold that
+        /// showed only once the question was answered).
+        var pinnedOpen = false
     }
 
     static let headKey = "\u{1F}tasks-head"
@@ -204,7 +207,7 @@ final class ProjectTasksBlock {
                       folded: isFolded(key, account: context.account) && !needsYou, rows: rows,
                       note: shown.isEmpty && prompt == nil ? (open.isEmpty ? ProjectTasks.emptyWords(chip: wanted) : ProjectTasks.emptyWords(view: view, chip: wanted)) : nil,
                       allWords: all ? ProjectTasks.allTasksWords(open: open.count) : nil, failed: false,
-                      canAdd: context.canWrite, prompt: prompt, label: label)
+                      canAdd: context.canWrite, prompt: prompt, label: label, pinnedOpen: needsYou)
         return allKeys
     }
 
@@ -224,7 +227,7 @@ final class ProjectTasksBlock {
         guard let block else { return 0 }
         var hasher = Hasher()
         switch key {
-        case Self.headKey: hasher.combine(block.heading); hasher.combine(block.folded); hasher.combine(block.canAdd); hasher.combine(block.failed)
+        case Self.headKey: hasher.combine(block.heading); hasher.combine(block.folded); hasher.combine(block.canAdd); hasher.combine(block.failed); hasher.combine(block.pinnedOpen)
         case Self.noteKey: hasher.combine(block.note)
         case Self.promptKey: hasher.combine(block.prompt)
         case Self.footKey: hasher.combine(block.allWords); hasher.combine(block.failed)
@@ -263,7 +266,7 @@ final class ProjectTasksBlock {
         }
         let head = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, _ in
             guard let self, let block = self.block else { return }
-            let view = ProjectTasksHeadView(heading: block.heading, folded: block.folded, foldable: !block.failed, canAdd: block.canAdd,
+            let view = ProjectTasksHeadView(heading: block.heading, folded: block.folded, foldable: !block.failed && !block.pinnedOpen, canAdd: block.canAdd,
                                             onFold: { [weak self] in self?.toggleFold() }, onAdd: { [weak self] in self?.addTask() })
             cell.contentConfiguration = UIHostingConfiguration { view }.hqMargins().margins(.all, 0).minSize(height: 0)
             cell.accessibilityIdentifier = "sessions.projectTasks.head"

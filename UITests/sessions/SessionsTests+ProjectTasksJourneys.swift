@@ -206,8 +206,8 @@ extension SessionsTests {
         foot.tap()
         XCTAssertTrue(waitUntil(10) { app.cells["task-row-Check the 404 page"].exists }, "the list, with every task")
         shot(app, "alltasks-1-list"); dump(app, "alltasks-1-list")
-        let back = app.navigationBars.buttons.firstMatch
-        XCTAssertTrue(back.exists); back.tap()
+        let back = app.navigationBars.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'back' OR label == 'Website' OR label == 'Projects'")).firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "a Back button"); back.tap()
         XCTAssertTrue(app.cells["sessions.projectPage"].waitForExistence(timeout: 8), "Back returns to the project")
         shot(app, "alltasks-2-back")
     }
@@ -280,9 +280,9 @@ extension SessionsTests {
             }
         }
         // Folded.
-        app.cells["sessions.projectTasks.head"].buttons.firstMatch.tap(); Thread.sleep(forTimeInterval: 0.6)
-        shot(app, "p03-folded")
-        app.cells["sessions.projectTasks.head"].buttons.firstMatch.tap(); Thread.sleep(forTimeInterval: 0.6)
+        // A question is waiting: the block is pinned open, so the heading has nothing to fold.
+        XCTAssertFalse(app.cells["sessions.projectTasks.head"].buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tasks'")).firstMatch.isEnabled, "pinned open while a task needs you")
+        shot(app, "p03-pinned-open")
         // Narrowed to nothing: Tag #launch + Today.
         app.buttons["sessions.filter"].tap()
         app.buttons["sessions.filter.tasks.showing"].tap(); app.buttons["Upcoming"].tap()
@@ -352,5 +352,20 @@ extension SessionsTests {
         shot(app, "newlist-4-made"); dump(app, "newlist-4-made")
         XCTAssertTrue(made, "the list is made")
         shot(app, "newlist-4-made")
+    }
+
+    // MARK: 10. The add-on does not answer (run with HQN_TASKS_DEAD=1 after a linked run on this device): failed, with Try Again.
+    @MainActor func test41r_FailedState() throws {
+        try XCTSkipUnless(env["HQN_TASKS_DEAD"] == "1" || env["TEST_RUNNER_HQN_TASKS_DEAD"] == "1")
+        let app = launch(keepView: true, projectPages: true, extra: ["-HQDebugSessionsGroupBy", "project", "-HQDebugSessionsProject", "/home/hermes/site"] + typeArgs)
+        openSite(app)
+        let foot = app.cells["sessions.projectTasks.foot"]
+        let shown = foot.waitForExistence(timeout: 20)
+        shot(app, "failed-1"); dump(app, "failed-1")
+        XCTAssertTrue(shown, "the foot says it did not load")
+        let retry = app.buttons.matching(NSPredicate(format: "label CONTAINS 'load · Try Again'")).firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 5), "Try Again is a button")
+        retry.tap(); Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertTrue(retry.exists, "still down: still says so")
     }
 }
