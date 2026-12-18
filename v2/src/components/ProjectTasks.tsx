@@ -245,7 +245,8 @@ export function ProjectTasks({
     })
   }
 
-  const words = rows.length ? undefined : section ? emptyWords(view) : 'No open tasks'
+  // With nothing open there is nothing to filter: say so plainly.
+  const words = rows.length ? undefined : open.length ? emptyWords(view) : 'No open tasks'
   const heading = headingWords(open.length)
   return (
     <Section

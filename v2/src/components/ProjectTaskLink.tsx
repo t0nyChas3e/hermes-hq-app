@@ -48,9 +48,11 @@ export function useTaskStore(profile: string) {
 // The projects a list can link to, from every Bot. Archived ones are left out of
 // pickers by the caller (`archived`).
 export function useProjectEntries(enabled = true) {
-  const bots = useHQ((s) => s.bots).filter((b) => !b.members && !b.hidden)
+  const roster = useHQ((s) => s.bots)
+  const bots = useMemo(() => roster.filter((b) => !b.members && !b.hidden), [roster])
   const gateway = useHQ((s) => s.host?.gatewayId)
-  const archived = useHQ((s) => stringList(s.prefs.sessionPrefs.archivedProjects))
+  const archivedPref = useHQ((s) => s.prefs.sessionPrefs.archivedProjects)
+  const archived = useMemo(() => stringList(archivedPref), [archivedPref])
   const profiles = bots.map((b) => b.id)
   const data = useResource(
     async () => {
@@ -104,11 +106,6 @@ export async function linkList(profile: string, store: TaskStore, listId: string
 }
 
 // What a project looks like: its saved icon and colour.
-export function useProjectLook(key: string): ProjectLookValue {
-  const look = useHQ((s) => record(record(s.prefs.sessionPrefs.projectLooks)[key]))
-  return { symbol: string(look.symbol) || undefined, emoji: string(look.emoji) || undefined, color: typeof look.color === 'number' ? look.color : undefined }
-}
-
 export function lookOf(key: string): ProjectLookValue {
   const look = record(record(get().prefs.sessionPrefs.projectLooks)[key])
   return { symbol: string(look.symbol) || undefined, emoji: string(look.emoji) || undefined, color: typeof look.color === 'number' ? look.color : undefined }
@@ -136,7 +133,7 @@ const tint = new Map(Object.entries(swatches).map(([name, color]) => [name.toLow
 
 // A linked list's tile wears its project's symbol and colour; any other list keeps its own.
 export function ListTile({ section, entries, size = 17 }: { section: TaskSection; entries: ProjectEntry[]; size?: number }) {
-  const looks = useHQ((s) => record(s.prefs.sessionPrefs.projectLooks))
+  const looks = record(useHQ((s) => s.prefs.sessionPrefs.projectLooks))
   const own = tint.get(section.color || '')
   const project = section.project ? projectOfList(section, entries) : undefined
   if (!project) {
@@ -274,7 +271,7 @@ export function ListProjectField({
     <>
       <label>
         Project
-        <select className="field" value={lost ? '__lost' : resolved?.key ?? ''} onChange={(e) => choose(e.target.value)}>
+        <select className="field" aria-label="Project" value={lost ? '__lost' : resolved?.key ?? ''} onChange={(e) => choose(e.target.value)}>
           <option value="">None</option>
           {lost && <option value="__lost">{value.project!.label} · Folder not found</option>}
           {resolved && !known && <option value={resolved.key}>{resolved.label}</option>}
@@ -284,7 +281,7 @@ export function ListProjectField({
         </select>
         <small>
           {resolved
-            ? 'Its open tasks show on the project’s page, and its tile in Tasks wears the project’s icon and colour.'
+            ? 'Its open tasks show on the project’s page, and its tile in Tasks wears the project’s icon and color.'
             : 'A list on a project shows its open tasks on the project’s page.'}
         </small>
       </label>

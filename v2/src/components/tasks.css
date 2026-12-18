@@ -622,7 +622,7 @@
   cursor: default;
 }
 .project-tasks-fold svg {
-  transition: transform var(--motion-quick, 0.15s);
+  transition: transform var(--motion-fade);
 }
 .project-tasks-fold svg.folded {
   transform: rotate(-90deg);

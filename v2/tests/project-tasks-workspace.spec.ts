@@ -1,0 +1,215 @@
+import type { Page } from '@playwright/test'
+import { expect, jasper, test, type Fixture } from './support/fixture'
+import { hasTasks } from './support/tasks'
+
+test.use({ withAgent: true, withTasks: true })
+test.skip(!hasTasks, 'Requires the local Hermes Tasks add-on')
+
+// Fictional projects. "Design" has a task list of the same name (the fixture's);
+// "Studio" has none; "Garden" has a list that is not its name.
+function seed(server: Fixture) {
+  server.projectLists.set('jasper', [
+    { id: 'design', slug: 'design', name: 'Design', primary_path: '/work/Design/', created_at: 100 },
+    { id: 'studio', slug: 'studio', name: 'Studio', primary_path: '/work/Studio/', created_at: 101 },
+  ])
+}
+
+async function openProjects(page: Page, resize: (w: number, h: number) => Promise<void>) {
+  await jasper(page)
+  await resize(520, 500)
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
+  await page.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('group', { name: 'More destinations' }).getByRole('button', { name: 'Sessions', exact: true }).click()
+  const sessions = page.getByRole('main', { name: 'Sessions' })
+  await sessions.getByRole('button', { name: 'Projects', exact: true }).click()
+  return sessions
+}
+
+const stored = (page: Page) =>
+  page.evaluate(() => JSON.parse(localStorage.getItem('hq.settings')!).sessionPrefs?.projectTaskViews ?? {})
+
+async function openProject(page: Page, resize: (w: number, h: number) => Promise<void>, name: string) {
+  const sessions = await openProjects(page, resize)
+  await sessions.getByRole('button', { name: new RegExp('^' + name) }).click()
+  return sessions
+}
+async function linkDesign(sessions: Page | ReturnType<Page['locator']>) {
+  const prompt = sessions.getByRole('group', { name: 'Show your HQ list here?' })
+  await prompt.getByRole('button', { name: 'Link', exact: true }).click()
+  await expect(sessions.getByRole('button', { name: 'All Tasks, 2' })).toBeVisible()
+}
+
+test('a project with a same-name list asks once, links on Link and keeps it', async ({ hq: { page, server, resize } }) => {
+  seed(server)
+  const sessions = await openProject(page, resize, 'Design')
+  const prompt = sessions.getByRole('group', { name: 'Show your HQ list here?' })
+  await expect(prompt).toContainText('“Design” · 2 open tasks')
+  await page.screenshot({ path: 'test-results/project-tasks-prompt.png', scale: 'css' })
+  await linkDesign(sessions)
+  // The default view is Today & Needs You: nothing here is dated, so the block says so and keeps the way to the list.
+  await expect(sessions.getByRole('status').filter({ hasText: 'Nothing for today' })).toBeVisible()
+  await expect(sessions.getByRole('combobox', { name: 'Task list' })).toHaveValue(/./)
+  await page.reload()
+  await page.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('group', { name: 'More destinations' }).getByRole('button', { name: 'Sessions', exact: true }).click()
+  const again = page.getByRole('main', { name: 'Sessions' })
+  await again.getByRole('button', { name: 'Projects', exact: true }).click()
+  await again.getByRole('button', { name: /^Design/ }).click()
+  await expect(again.getByRole('button', { name: 'All Tasks, 2' })).toBeVisible()
+  await expect(again.getByRole('group', { name: 'Show your HQ list here?' })).toHaveCount(0)
+})
+
+test('Not Now is remembered for that project only', async ({ hq: { page, server, resize } }) => {
+  seed(server)
+  const sessions = await openProject(page, resize, 'Design')
+  await sessions.getByRole('button', { name: 'Not Now', exact: true }).click()
+  await expect(sessions.getByRole('group', { name: 'Show your HQ list here?' })).toHaveCount(0)
+  await expect(sessions.getByRole('status').filter({ hasText: 'No open tasks' })).toBeVisible()
+  await sessions.getByRole('button', { name: 'Back to projects' }).click()
+  await sessions.getByRole('button', { name: /^Design/ }).click()
+  await expect(sessions.getByRole('group', { name: 'Show your HQ list here?' })).toHaveCount(0)
+})
+
+test('Show, Sort, Who and Tag are kept per project in the string the iPhone writes, and Hidden has a way back', async ({
+  hq: { page, server, resize },
+}) => {
+  seed(server)
+  const sessions = await openProject(page, resize, 'Design')
+  await linkDesign(sessions)
+  const filter = sessions.getByRole('button', { name: 'Filter and sort tasks' })
+  const choose = async (group: string, item: string) => {
+    await filter.click()
+    await page.getByRole('menuitem', { name: new RegExp('^' + group) }).click()
+    await page.getByRole('menuitemradio', { name: new RegExp('^' + item) }).click()
+  }
+  await choose('Show', 'All Open')
+  await expect(sessions.getByRole('button', { name: 'Open Print the review drawings' })).toBeVisible()
+  await expect(sessions.getByRole('button', { name: 'Open Pick up the samples' })).toBeVisible()
+  await choose('Sort', 'Priority')
+  await expect(sessions.locator('.task-row button[data-task]').first()).toContainText('Print the review drawings')
+  await choose('Tag', '#studio')
+  await expect(sessions.getByRole('button', { name: 'Open Pick up the samples' })).toHaveCount(0)
+  await choose('Who', 'Bots')
+  await expect(sessions.getByRole('status').filter({ hasText: 'No tasks match' })).toBeVisible()
+  await expect(sessions.getByRole('button', { name: 'All Tasks, 2' })).toBeVisible()
+  const values = Object.values(await stored(page))
+  expect(values).toEqual(['show=all;sort=priority;who=bot;tag=studio'])
+  await page.screenshot({ path: 'test-results/project-tasks-filtered.png', scale: 'css' })
+  await filter.click()
+  await page.getByRole('menuitem', { name: 'Reset' }).click()
+  expect(Object.values(await stored(page))).toEqual([''])
+  await choose('Show', 'Hidden')
+  await expect(sessions.getByRole('button', { name: 'Filter and sort tasks' })).toHaveCount(0)
+  await expect(sessions.getByRole('button', { name: 'All Tasks, 2' })).toHaveCount(0)
+  await sessions.getByRole('button', { name: /^Show Tasks/ }).click()
+  await expect(sessions.getByRole('button', { name: 'All Tasks, 2' })).toBeVisible()
+  // Another project is not touched.
+  expect(Object.keys(await stored(page))).toHaveLength(1)
+})
+
+test('＋ New Task on a project without a list makes the list, links it and keeps the new task on screen', async ({
+  hq: { page, server, resize },
+}) => {
+  seed(server)
+  const sessions = await openProject(page, resize, 'Studio')
+  await sessions.getByRole('button', { name: 'New Task', exact: true }).click()
+  await sessions.getByRole('textbox', { name: 'Task title' }).fill('Order the brass samples')
+  await sessions.getByRole('button', { name: 'Add task', exact: true }).click()
+  const row = sessions.getByRole('button', { name: 'Open Order the brass samples' })
+  await expect(row).toBeVisible()
+  await expect(sessions.getByRole('button', { name: 'All Tasks, 1' })).toBeVisible()
+  await expect(sessions.getByRole('combobox', { name: 'Task list' })).toHaveValue(/./)
+  await expect(sessions.getByRole('combobox', { name: 'Task list' }).locator('option:checked')).toHaveText('Studio')
+  // It does not vanish a moment later (the refresh brings the same task back).
+  await page.waitForTimeout(1500)
+  await expect(row).toBeVisible()
+  await page.screenshot({ path: 'test-results/project-tasks-new-task.png', scale: 'css' })
+})
+
+test('All Tasks opens the project’s list and Back returns to the project', async ({ hq: { page, server, resize } }) => {
+  seed(server)
+  const sessions = await openProject(page, resize, 'Design')
+  await linkDesign(sessions)
+  await sessions.getByRole('button', { name: 'All Tasks, 2' }).click()
+  const tasks = page.getByRole('main', { name: 'Tasks', exact: true })
+  await expect(tasks.getByRole('button', { name: 'Open Print the review drawings' })).toBeVisible()
+  await expect(tasks.getByRole('button', { name: 'Open Pick up the samples' })).toBeVisible()
+  await page.screenshot({ path: 'test-results/project-tasks-list.png', scale: 'css' })
+  await tasks.getByRole('button', { name: 'Back to Design' }).click()
+  const back = page.getByRole('main', { name: 'Sessions' })
+  await expect(back.getByRole('button', { name: 'All Tasks, 2' })).toBeFocused()
+  // Escape does the same.
+  await back.getByRole('button', { name: 'All Tasks, 2' }).press('Enter')
+  await expect(tasks.getByRole('button', { name: 'Back to Design' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('main', { name: 'Sessions' }).getByRole('button', { name: 'All Tasks, 2' })).toBeFocused()
+})
+
+test('Task list in Project options moves a list from one project to another after asking', async ({ hq: { page, server, resize } }) => {
+  seed(server)
+  const sessions = await openProject(page, resize, 'Design')
+  await linkDesign(sessions)
+  await sessions.getByRole('button', { name: 'Back to projects' }).click()
+  await sessions.getByRole('button', { name: /^Studio/ }).click()
+  const option = sessions.getByRole('combobox', { name: 'Task list' })
+  await expect(option.locator('option:checked')).toHaveText('None')
+  await option.selectOption({ label: 'Design' })
+  const ask = page.getByRole('dialog', { name: 'Move the project?' })
+  await expect(ask).toContainText('Design is on Design. Move it here?')
+  await ask.getByRole('button', { name: 'Cancel' }).click()
+  await expect(option.locator('option:checked')).toHaveText('None')
+  await option.selectOption({ label: 'Design' })
+  await ask.getByRole('button', { name: 'Move' }).click()
+  await expect(sessions.getByRole('button', { name: 'All Tasks, 2' })).toBeVisible()
+  await expect(option.locator('option:checked')).toHaveText('Design')
+  // The first project lost it: no list, and its same-name list is offered again.
+  await sessions.getByRole('button', { name: 'Back to projects' }).click()
+  await sessions.getByRole('button', { name: /^Design/ }).click()
+  await expect(sessions.getByRole('button', { name: /^All Tasks/ })).toHaveCount(0)
+  await sessions.getByRole('combobox', { name: 'Task list' }).selectOption('__none')
+  await expect(sessions.getByRole('combobox', { name: 'Task list' }).locator('option:checked')).toHaveText('None')
+})
+
+test('the list editor has a Project field and New List can pick a project, a colour and its name from it', async ({
+  hq: { page, server, resize },
+}) => {
+  seed(server)
+  await jasper(page)
+  await resize(700, 800)
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
+  const rail = page.getByRole('navigation', { name: 'Workspace' })
+  await rail.getByRole('button', { name: 'More', exact: true }).press('Enter')
+  await page.getByRole('group', { name: 'More destinations' }).getByRole('button', { name: 'Tasks', exact: true }).press('Enter')
+  const panel = page.getByRole('main', { name: 'Tasks', exact: true })
+  const view = async (name: string) => {
+    await page.getByRole('button', { name: /^Task views, / }).press('Enter')
+    await page.getByRole('menuitem', { name: new RegExp('^' + name + '(?: |$)') }).click()
+  }
+  await view('Design')
+  await panel.getByRole('button', { name: 'Task actions', exact: true }).press('Enter')
+  await page.getByRole('menuitem', { name: 'Edit list', exact: true }).click()
+  const project = panel.getByRole('combobox', { name: 'Project', exact: true })
+  await expect(project.locator('option:checked')).toHaveText('None')
+  await project.selectOption({ label: 'Design' })
+  await page.screenshot({ path: 'test-results/project-tasks-list-editor.png', scale: 'css' })
+  await panel.getByRole('button', { name: 'Save' }).click()
+  await panel.getByRole('button', { name: 'Task actions', exact: true }).press('Enter')
+  await expect(page.getByRole('menuitem', { name: 'Open Project', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  // New List: choosing a project fills the name, and the list is made linked.
+  await page.getByRole('button', { name: /^Task views, / }).press('Enter')
+  await page.getByRole('menuitem', { name: 'New list', exact: true }).click()
+  const picker = panel.getByRole('combobox', { name: 'Project', exact: true })
+  await expect(picker.locator('option')).toHaveText(['None', 'Studio', 'Design'])
+  await picker.selectOption({ label: 'Studio' })
+  await expect(panel.getByRole('textbox', { name: 'List name' })).toHaveValue('Studio')
+  await panel.getByRole('combobox', { name: 'List color' }).selectOption('teal')
+  await page.screenshot({ path: 'test-results/project-tasks-new-list.png', scale: 'css' })
+  await panel.getByRole('button', { name: 'Create list' }).click()
+  await expect(page.getByRole('button', { name: 'Task views, Studio' })).toBeVisible()
+  await panel.getByRole('button', { name: 'Task actions', exact: true }).press('Enter')
+  await page.getByRole('menuitem', { name: 'Open Project', exact: true }).click()
+  const sessions = page.getByRole('main', { name: 'Sessions' })
+  await expect(sessions.getByRole('combobox', { name: 'Task list' }).locator('option:checked')).toHaveText('Studio')
+  await expect(sessions.getByRole('status').filter({ hasText: 'No open tasks' })).toBeVisible()
+})
