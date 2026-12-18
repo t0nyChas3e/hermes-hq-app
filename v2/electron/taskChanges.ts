@@ -2,6 +2,8 @@ import { serializeTaskFields } from '../src/shared/tasks'
 import {
   taskColors,
   validDay,
+  projectLink,
+  type TaskSection,
   type TaskChange,
   type TaskRef,
   type TaskPreferences,
@@ -135,10 +137,17 @@ export function taskChange(raw: TaskChange, known: (bot: string) => boolean): Ta
       requireValid(
         name && Number.isSafeInteger(raw.rev) && raw.rev >= 0 && (!color || taskColors.includes(color)),
       )
+      // Leaving `project` out keeps the saved link; null clears it.
+      const section: TaskSection = { id: id(raw.section.id), name, color: color || '', today: raw.section.today !== false }
+      if ('project' in raw.section) {
+        const link = raw.section.project === null ? null : projectLink(raw.section.project)
+        requireValid(link !== undefined, 'Choose a project with a folder or an id.')
+        section.project = link
+      }
       return {
         kind,
         rev: raw.rev,
-        section: { id: id(raw.section.id), name, color: color || '', today: raw.section.today !== false },
+        section,
         remove: raw.remove === true,
       }
     }

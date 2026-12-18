@@ -1,6 +1,7 @@
 import { record, string } from './identity'
 import {
   chatLink,
+  projectLink,
   records,
   repeatRules,
   taskGoal,
@@ -11,6 +12,7 @@ import {
   type ChatLink,
   type TaskChange,
   type TaskSection,
+  type ProjectLink,
   type TaskPage,
   type HQGoal,
   type TaskPreferences,
@@ -66,6 +68,8 @@ export type TaskList = {
   rev: number
   tasks: HQTask[]
   sections?: TaskSection[]
+  // The add-on can link a list to a project (0.9.103+).
+  projectLinks?: boolean
   goals?: ListedGoal[]
   teams?: boolean
   settings?: TaskPreferences
@@ -85,7 +89,8 @@ export type TaskDocumentInput = DocumentTarget & (
   | { action:'link'; title:string; url:string }
   | { action:'preview'|'detach'; item:string }
 )
-export type TaskChatRequest = DocumentTarget & { bot:string }
+// `cwd` starts the chat in a project's folder; it must be the folder of the project the task's list is linked to.
+export type TaskChatRequest = DocumentTarget & { bot:string; cwd?:string }
 export type TaskDocumentOps = {
   taskChat:[TaskChatRequest,HQTask]
   taskDocument:[TaskDocumentInput, {list?:TaskList;preview?:import('./types').FilePreview}]
@@ -108,7 +113,10 @@ export type TaskOps = {
   taskChange: [{ profile: string; change: TaskChange; timezone?: string }, TaskList]
   taskPage: [{ profile: string; id: string }, TaskPage]
   tasks: [{ profile: string }, TaskList]
-  taskListCreate: [{ profile: string; rev: number; name: string }, { id: string; name: string }]
+  taskListCreate: [
+    { profile: string; rev: number; name: string; project?: ProjectLink },
+    { id: string; name: string; project?: ProjectLink },
+  ]
   taskCreate: [{ profile: string; fields: TaskFields; timezone?: string }, HQTask]
   taskUpdate: [{ profile: string; id: string; rev: number; fields: TaskUpdate; timezone?: string }, HQTask]
 }
@@ -263,12 +271,14 @@ export function normalizeTaskList(input: unknown): TaskList {
       : undefined,
     offers,
     warning: string(data.warning),
+    projectLinks: data.project_links === true,
     sections: Array.isArray(data.sections)
       ? data.sections.map(record).flatMap((s) => {
           const id = string(s.id),
-            name = string(s.name)
+            name = string(s.name),
+            project = projectLink(s.project)
           return id && name
-            ? [{ id, name, today: s.today !== false, ...(string(s.color) ? { color: string(s.color) } : {}) }]
+            ? [{ id, name, today: s.today !== false, ...(string(s.color) ? { color: string(s.color) } : {}), ...(project ? { project } : {}) }]
             : []
         })
       : undefined,

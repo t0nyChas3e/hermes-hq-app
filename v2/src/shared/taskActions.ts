@@ -5,7 +5,26 @@ export const taskColors = ['blue', 'green', 'orange', 'red', 'purple', 'pink', '
 export const repeatRules = ['daily', 'weekdays', 'weekly', 'monthly', 'yearly']
 export type ChatLink = { profile: string; session_id: string }
 export type TaskRef = { id: string; rev: number }
-export type TaskSection = { id: string; name: string; color?: string; today?: boolean }
+// The project a list is linked to (add-on 0.9.103): `key` is the project's
+// folder (or `id:<bot>/<id>` when it has none), `label` its name.
+export type ProjectLink = { key: string; label: string }
+// On read `project` is only present when the list is linked. On write `null`
+// unlinks and leaving it out keeps the saved link.
+export type TaskSection = { id: string; name: string; color?: string; today?: boolean; project?: ProjectLink | null }
+const projectKeyMax = 512
+const projectLabelMax = 60
+// Same rule as the add-on's `_clean_project_link`, so the app never offers a
+// link the add-on would silently drop.
+export function projectLink(value: unknown): ProjectLink | undefined {
+  const raw = record(value)
+  const key = string(raw.key).trim()
+  if (!key || key.length > projectKeyMax || !(/^[/~]/.test(key) || /^.:[\\/]/.test(key) || key.startsWith('id:')))
+    return
+  const label = string(raw.label).trim().slice(0, projectLabelMax) || key.replace(/[/\\]+$/, '').split(/[/\\]/).pop()!.slice(0, projectLabelMax)
+  return label ? { key, label } : undefined
+}
+// A project key that names a real folder a chat can start in.
+export const projectFolder = (key: string) => /^\//.test(key) || /^[A-Za-z]:[\\/]/.test(key)
 export type TaskPreferences = {
   enabled: boolean
   goals: boolean
