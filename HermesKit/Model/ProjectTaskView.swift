@@ -162,12 +162,12 @@ nonisolated extension ProjectTasks {
                      calendar: Calendar = .current, keeping: Set<String> = []) -> [TodoTask] {
         guard !view.hidden else { return [] }
         if chip == nil, !keeping.isEmpty {
-            let base = rows(open, view: view, now: now, calendar: calendar)
-            let missing = open.filter { keeping.contains($0.id) && !base.contains($0) }
-            guard !missing.isEmpty else { return base }
-            let room = max(0, base.count - missing.count)
-            let kept = Array(sorted(base, by: view.sort, calendar: calendar).prefix(room)) + missing
-            return sorted(kept, by: view.sort, calendar: calendar)
+            let ordered = sorted(filtered(open, view: view, now: now, calendar: calendar), by: view.sort, calendar: calendar)
+            let limit = min(hardCap, max(shownRows, ordered.filter(needsYou).count))
+            let head = Array(ordered.prefix(limit))
+            let missing = open.filter { keeping.contains($0.id) && !head.contains($0) }
+            guard !missing.isEmpty else { return head }
+            return sorted(Array(head.prefix(max(0, limit - missing.count))) + missing, by: view.sort, calendar: calendar)
         }
         if let chip {
             var wide = view; wide.show = .allOpen
