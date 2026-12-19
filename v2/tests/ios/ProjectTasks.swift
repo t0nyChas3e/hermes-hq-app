@@ -86,17 +86,29 @@ extension PhoneDock {
             guard tap(rowTasks, "Tasks in More") else { return false }
             return true
         }
+        /// A long menu (large type) scrolls: drag it until the item can be tapped.
+        @discardableResult func scrollMenu(to item: XCUIElement) -> Bool {
+            for attempt in 0..<8 {
+                if item.exists, item.isHittable { return true }
+                let up = attempt < 4
+                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.62 : 0.3))
+                let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.3 : 0.62))
+                from.press(forDuration: 0.05, thenDragTo: to)
+                pause(0.3)
+            }
+            return item.exists && item.isHittable
+        }
         /// The Tasks page's view menu: a view or a list by its label ("Today", "Studio renovation", "All Lists").
         @discardableResult func chooseView(_ label: String) -> Bool {
             guard tap(element("tasks.view"), "the view menu") else { return false }
             let item = app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
-            guard item.waitForExistence(timeout: 10) else { XCTFail("No " + label + " in the view menu"); dump("view-menu"); return false }
+            guard scrollMenu(to: item) else { XCTFail("No " + label + " in the view menu"); dump("view-menu"); return false }
             item.tap(); pause(0.8)
             return true
         }
         func closeSheet() {
             // A menu a failed step left open covers the tabs: tap away from it.
-            if app.buttons["tasks.options"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.6)).tap() }
+            if app.buttons["tasks.options"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).tap(); pause(0.5) }
             let close = app.buttons["sheet.close"].firstMatch
             if close.exists { close.tap() }
         }
@@ -197,7 +209,7 @@ extension PhoneDock {
             guard tap(element("tasks.view"), "the view menu") else { return }
             guard tap(element("tasks.options"), "Filters and Options") else { return }
             let edit = app.buttons["Edit List…"].firstMatch
-            guard edit.waitForExistence(timeout: 5) else { XCTFail("No Edit List"); dump("list-menu"); return }
+            guard scrollMenu(to: edit) else { XCTFail("No Edit List"); dump("list-menu"); return }
             edit.tap()
             let project = element("tasks.list-edit.project")
             XCTAssertTrue(project.waitForExistence(timeout: 10), "Edit List has a Project field")
@@ -268,7 +280,7 @@ extension PhoneDock {
             _ = foot.waitForExistence(timeout: 6) || reveal(foot)
             guard reveal(foot) else { XCTFail("No All Tasks foot"); dump("no-foot"); return }
             foot.tap()
-            XCTAssertTrue(until(10) { row("Check the fire exit signs").exists }, "the list, with every task")
+            XCTAssertTrue(until(10) { row("Check the fire exit signs").exists } || reveal(row("Check the fire exit signs")), "the list, with every task")
             shot(appearance + " 41f list")
             if !cell("sessions.projectPage").isHittable {
                 let back = app.navigationBars.buttons.firstMatch
@@ -310,17 +322,20 @@ extension PhoneDock {
             guard openStudio(), openTasksPage() else { return }
             guard chooseView("Studio renovation") else { return }
             let item = row("Compress the photo set")
-            guard item.waitForExistence(timeout: 10) else { XCTFail("No task on the list"); dump("list-page"); return }
+            guard item.waitForExistence(timeout: 10) || reveal(item) else { XCTFail("No task on the list"); dump("list-page"); return }
+            reveal(item)
             swipe(item, from: 0.9, to: 0.4)
             XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 4) && app.buttons["Delete"].exists, "left: Done · Delete · More")
             shot(appearance + " 41h swipe left")
             item.tap(); pause(0.6)
             let again = row("Compress the photo set")
+            reveal(again)
             swipe(again, from: 0.1, to: 0.6)
             XCTAssertTrue(app.buttons["Work on It"].waitForExistence(timeout: 4), "right: Work on It")
             shot(appearance + " 41h swipe right")
             again.tap(); pause(0.6)
             let third = row("Compress the photo set")
+            reveal(third)
             swipe(third, from: 0.95, to: 0.02)
             XCTAssertTrue(until(8) { !third.exists }, "a full swipe left is Done")
         }
