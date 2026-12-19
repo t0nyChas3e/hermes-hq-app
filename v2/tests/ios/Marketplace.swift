@@ -6,10 +6,17 @@ extension PhoneDock {
     func dismissMarketplaceKeyboard(_ app: XCUIApplication) {
         let keyboard = app.keyboards.firstMatch
         guard keyboard.exists else { return }
+        // A drag down dismisses it when the page behind scrolls; a short page does not scroll, so fall back to the
+        // keyboard's own return key (Search, Done, Go, Return) and last to the iPad's hide-keyboard key.
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.32))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.95))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: 800, thenHoldForDuration: 0.04)
-        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 6))
+        if keyboard.waitForNonExistence(timeout: 3) { return }
+        for key in ["Search", "Done", "Go", "Return", "return", "Hide keyboard", "Dismiss keyboard"] {
+            let button = keyboard.buttons[key].firstMatch
+            if button.exists, button.isHittable { button.tap(); if keyboard.waitForNonExistence(timeout: 3) { return } }
+        }
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 6), "the keyboard goes away: \(keyboard.buttons.allElementsBoundByIndex.map(\.label))")
     }
 
     enum MarketplaceGateway { case hermes, openClaw, installed }
