@@ -75,7 +75,9 @@ extension PhoneDock {
             let more = phone ? app.buttons["tab-more"] : app.buttons["More"].firstMatch
             guard tap(more, "More") else { return false }
             let rowTasks = element("more-row-tasks")
-            for _ in 0..<5 where !rowTasks.isHittable { app.collectionViews["more.list"].firstMatch.swipeUp() }
+            _ = rowTasks.waitForExistence(timeout: 6)
+            dump("after-more")
+            for _ in 0..<5 where !rowTasks.isHittable && app.collectionViews["more.list"].firstMatch.exists { app.collectionViews["more.list"].firstMatch.swipeUp() }
             guard tap(rowTasks, "Tasks in More") else { return false }
             return true
         }
