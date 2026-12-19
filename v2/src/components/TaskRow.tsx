@@ -151,7 +151,7 @@ export function TaskRow({
       )}
       {more && !selection && (
         <button
-          type="button" ref={trigger} className="task-more" aria-label={'More for ' + t.title} aria-haspopup="menu"
+          type="button" ref={trigger} className="task-more" aria-label={'More for ' + t.title} title="More" aria-haspopup="menu"
           aria-expanded={!!menu} disabled={pending && !menu}
           onClick={(e) => showMenu(menu ? undefined : anchor(e, false, true))}
         >

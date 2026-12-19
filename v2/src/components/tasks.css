@@ -702,3 +702,28 @@
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
+
+/* Polish: one row rhythm with or without a tag line, the block's heading, ticks and All Tasks share a left edge,
+   and the heading's buttons read like the other icon buttons. */
+.project-tasks .task-row {
+  min-height: 60px;
+}
+.project-tasks .task-row button[data-task] {
+  padding-block: 9px;
+}
+.sessions-page .section.project-tasks .section-title {
+  margin-inline: 14px 6px;
+}
+.project-tasks-actions .icon-button.plain {
+  color: var(--text);
+}
+.project-tasks-actions .icon-button.plain:hover:not(:disabled) {
+  background: var(--active);
+}
+.project-tasks-actions .icon-button.plain:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.project-tasks-actions .icon-button.plain[aria-pressed='true'] {
+  background: var(--hover);
+}
