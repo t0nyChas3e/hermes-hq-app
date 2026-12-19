@@ -362,6 +362,14 @@ extension PhoneDock {
 
         // MARK: 41p Pictures: project page states, the Tasks page, the list.
         step("41p pictures") {
+            // The Projects list: each project's row shows what its tasks need (Needs you, working, ready).
+            sessionsTab()
+            let views = app.segmentedControls["sessions.views"].firstMatch
+            let projectsSwitch = phone ? views.buttons["Projects"] : app.buttons["sessions.pills.projects"]
+            if tap(projectsSwitch, "Projects switch") {
+                pause(1.2); shot(appearance + " 41p project rows")
+                dump("project-rows")
+            }
             guard openStudio() else { return }
             XCTAssertTrue(row("Choose the brass finish").waitForExistence(timeout: 10))
             shot(appearance + " 41p project tasks")
