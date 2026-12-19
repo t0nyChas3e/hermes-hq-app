@@ -430,6 +430,8 @@ extension PhoneDock {
             guard field.waitForExistence(timeout: 8) else { XCTFail("the New Task sheet"); dump("new-task"); return }
             shot(appearance + " 41c sheet")
             // The field takes focus when the sheet opens; a tap that lands while the sheet is still settling can miss it.
+            dump("new-task-sheet")
+            XCTAssertTrue(field.isHittable, "the title field is hittable at \(field.frame)")
             func focused() -> Bool { (field.value(forKey: "hasKeyboardFocus") as? Bool) == true }
             for attempt in 0..<4 where !focused() {
                 field.tap(); pause(0.8)
