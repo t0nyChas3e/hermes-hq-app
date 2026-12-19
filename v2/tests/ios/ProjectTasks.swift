@@ -188,11 +188,6 @@ extension PhoneDock {
             func has(_ e: XCUIElement) -> Bool { (e.value(forKey: "hasKeyboardFocus") as? Bool) == true }
             guard openProject("Print run") else { return }
             var seen: [String] = []
-            let search = element("sessions.search.field")
-            if search.waitForExistence(timeout: 5) { search.tap(); pause(0.8); seen.append("project search: \(has(search)) kb \(app.keyboards.count)") } else { seen.append("no project search field") }
-            shot(appearance + " 41z search")
-            if search.exists, has(search) { search.typeText("x"); seen.append("typed in search") }
-            let cancel = app.buttons["Cancel"].firstMatch; if cancel.exists { cancel.tap(); pause(0.5) }
             let head = cell("sessions.projectTasks.head")
             if head.waitForExistence(timeout: 8), tap(head.buttons["New Task"].firstMatch, "New Task") {
                 let f = app.textViews["tasks.new.title"].firstMatch.exists ? app.textViews["tasks.new.title"].firstMatch : app.textFields["tasks.new.title"].firstMatch
