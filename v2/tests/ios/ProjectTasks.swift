@@ -437,6 +437,17 @@ extension PhoneDock {
                 field.tap(); pause(0.8)
                 shot(appearance + " 41c focus try \(attempt)")
             }
+            if !focused() {
+                // Diagnostics for the iPad sheet: which gesture, if any, gives the field focus.
+                var seen: [String] = []
+                let notes = app.textFields["tasks.new.notes"].firstMatch
+                notes.tap(); pause(0.8); seen.append("notes tap: \((notes.value(forKey: "hasKeyboardFocus") as? Bool) ?? false)")
+                field.doubleTap(); pause(0.8); seen.append("title double tap: \(focused())")
+                field.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap(); pause(0.8); seen.append("title left tap: \(focused())")
+                field.press(forDuration: 1.0); pause(0.8); seen.append("title press: \(focused())")
+                shot(appearance + " 41c focus probes")
+                XCTFail("focus probes: " + seen.joined(separator: "; "))
+            }
             XCTAssertTrue(focused(), "the New Task title has keyboard focus (keyboards: \(app.keyboards.count))")
             field.typeText("Pick the spring titles")
             shot(appearance + " 41c typed")
