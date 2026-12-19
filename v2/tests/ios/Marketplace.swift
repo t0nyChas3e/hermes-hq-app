@@ -12,6 +12,13 @@ extension PhoneDock {
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.95))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: 800, thenHoldForDuration: 0.04)
         if keyboard.waitForNonExistence(timeout: 3) { return }
+        // Drag the keyboard itself down, the way a person dismisses it over an interactive scroll view.
+        let top = keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
+        top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.0)), withVelocity: 600, thenHoldForDuration: 0.04)
+        if keyboard.waitForNonExistence(timeout: 3) { return }
+        // A tap on the page's own title or empty area ends editing on pages that resign on tap.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+        if keyboard.waitForNonExistence(timeout: 3) { return }
         for key in ["Search", "Done", "Go", "Return", "return", "Hide keyboard", "Dismiss keyboard"] {
             let button = keyboard.buttons[key].firstMatch
             if button.exists, button.isHittable { button.tap(); if keyboard.waitForNonExistence(timeout: 3) { return } }
