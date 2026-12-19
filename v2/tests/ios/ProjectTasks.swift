@@ -75,6 +75,11 @@ extension PhoneDock {
             let more = phone ? app.buttons["tab-more"] : app.buttons["More"].firstMatch
             guard tap(more, "More") else { return false }
             let rowTasks = element("more-row-tasks")
+            // A second visit starts on the Tasks page the first one left open: step back to the More list.
+            if !rowTasks.waitForExistence(timeout: 3) {
+                let back = app.buttons["BackButton"].firstMatch
+                if back.exists && back.isHittable { back.tap() }
+            }
             _ = rowTasks.waitForExistence(timeout: 6)
             dump("after-more")
             for _ in 0..<5 where !rowTasks.isHittable && app.collectionViews["more.list"].firstMatch.exists { app.collectionViews["more.list"].firstMatch.swipeUp() }
@@ -159,10 +164,15 @@ extension PhoneDock {
         step("41d edit list shows project") {
             guard openStudio(), openTasksPage() else { return }
             dump("tasks-page")
+            // The view menu lists the lists; choosing one makes it the page's view, and the menu then offers Edit List….
+            let picker = app.buttons["tasks.view"].firstMatch
+            guard tap(picker, "the view menu") else { return }
             let pill = app.buttons["tasks.view.list.Studio renovation"].firstMatch
-            guard pill.waitForExistence(timeout: 10) else { XCTFail("No list pill on the Tasks page"); return }
+            guard pill.waitForExistence(timeout: 10) else { XCTFail("No Studio renovation in the view menu"); dump("view-menu"); return }
             shot(appearance + " 41d tasks home")
-            pill.press(forDuration: 0.8)
+            pill.tap()
+            pause(1)
+            guard tap(picker, "the view menu") else { return }
             let edit = app.buttons["Edit List…"].firstMatch
             guard edit.waitForExistence(timeout: 5) else { XCTFail("No Edit List"); dump("list-menu"); return }
             edit.tap()
@@ -391,13 +401,18 @@ extension PhoneDock {
             self.wait(for: [done], timeout: 10)
             relaunch()
             guard openProject("Studio renovation") else { return }
-            let foot = cell("sessions.projectTasks.foot")
-            XCTAssertTrue(foot.waitForExistence(timeout: 25), "the foot says it did not load")
-            shot(appearance + " 41r failed")
+            // The add-on's answers are kept on disk: a project that loaded before keeps showing its tasks while the add-on is
+            // down. Only a project that never loaded, with no kept copy, says "Tasks didn't load · Try Again".
             let retry = app.buttons.matching(NSPredicate(format: "label CONTAINS 'load · Try Again'")).firstMatch
-            XCTAssertTrue(retry.waitForExistence(timeout: 5), "Try Again is a button")
-            retry.tap(); pause(1.5)
-            XCTAssertTrue(retry.exists, "still down: still says so")
+            let kept = row("Choose the brass finish")
+            XCTAssertTrue(until(25) { kept.exists || retry.exists }, "the kept tasks or the failed foot show")
+            shot(appearance + (retry.exists ? " 41r failed" : " 41r offline kept"))
+            if retry.exists {
+                retry.tap(); pause(1.5)
+                XCTAssertTrue(retry.exists, "still down: still says so")
+            } else {
+                XCTAssertTrue(cell("sessions.projectTasks.head").exists, "offline: the Tasks heading stays")
+            }
             // Back up: Try Again recovers.
             var up = request
             up.httpBody = Data("{\"down\": false}".utf8)
