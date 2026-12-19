@@ -86,6 +86,14 @@ extension PhoneDock {
             guard tap(rowTasks, "Tasks in More") else { return false }
             return true
         }
+        /// The Tasks page's view menu: a view or a list by its label ("Today", "Studio renovation", "All Lists").
+        @discardableResult func chooseView(_ label: String) -> Bool {
+            guard tap(element("tasks.view"), "the view menu") else { return false }
+            let item = app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
+            guard item.waitForExistence(timeout: 10) else { XCTFail("No " + label + " in the view menu"); dump("view-menu"); return false }
+            item.tap(); pause(0.8)
+            return true
+        }
         func closeSheet() {
             // A menu a failed step left open covers the tabs: tap away from it.
             if app.buttons["tasks.options"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.6)).tap() }
@@ -166,15 +174,11 @@ extension PhoneDock {
         step("41d edit list shows project") {
             guard openStudio(), openTasksPage() else { return }
             dump("tasks-page")
-            // The view menu lists the lists; choosing one makes it the page's view, and the menu then offers Edit List….
-            let picker = app.buttons["tasks.view"].firstMatch
-            guard tap(picker, "the view menu") else { return }
-            let pill = app.buttons.matching(NSPredicate(format: "label == 'Studio renovation'")).firstMatch
-            guard pill.waitForExistence(timeout: 10) else { XCTFail("No Studio renovation in the view menu"); dump("view-menu"); return }
+            // The view menu lists the lists; choosing one makes it the page's view, and Filters and Options then offers Edit List….
             shot(appearance + " 41d tasks home")
-            pill.tap()
-            pause(1)
-            guard tap(picker, "the view menu") else { return }
+            guard chooseView("Studio renovation") else { return }
+            guard tap(element("tasks.view"), "the view menu") else { return }
+            guard tap(element("tasks.options"), "Filters and Options") else { return }
             let edit = app.buttons["Edit List…"].firstMatch
             guard edit.waitForExistence(timeout: 5) else { XCTFail("No Edit List"); dump("list-menu"); return }
             edit.tap()
@@ -283,8 +287,7 @@ extension PhoneDock {
         // MARK: 41h Swipes on the Tasks page.
         step("41h tasks page swipes") {
             guard openStudio(), openTasksPage() else { return }
-            let pill = app.buttons["tasks.view.list.Studio renovation"].firstMatch
-            guard tap(pill, "list pill") else { return }
+            guard chooseView("Studio renovation") else { return }
             let item = row("Compress the photo set")
             guard item.waitForExistence(timeout: 10) else { XCTFail("No task on the list"); dump("list-page"); return }
             swipe(item, from: 0.9, to: 0.4)
@@ -325,9 +328,8 @@ extension PhoneDock {
                           || cell("sessions.projectTasks.foot").exists, "a project with no list still shows a block or a way in")
             shot(appearance + " 41p no list")
             guard openTasksPage() else { return }
-            _ = app.buttons["tasks.view.list.Studio renovation"].firstMatch.waitForExistence(timeout: 10)
             shot(appearance + " 41p tasks home")
-            app.buttons["tasks.view.list.Studio renovation"].firstMatch.tap()
+            guard chooseView("Studio renovation") else { return }
             XCTAssertTrue(row("Choose the brass finish").waitForExistence(timeout: 10))
             shot(appearance + " 41p list page")
         }
@@ -335,6 +337,7 @@ extension PhoneDock {
         // MARK: 41q New List with a Project picker: projects with no list first.
         step("41q new list with project") {
             guard openStudio(), openTasksPage() else { return }
+            guard chooseView("All Lists") else { return }
             let newList = app.buttons.matching(NSPredicate(format: "label CONTAINS 'New List'")).firstMatch
             guard tap(newList, "New List") else { return }
             let name = app.textFields["tasks.list-new.name"].firstMatch
