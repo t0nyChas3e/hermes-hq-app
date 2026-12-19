@@ -6,32 +6,10 @@ extension PhoneDock {
     func dismissMarketplaceKeyboard(_ app: XCUIApplication) {
         let keyboard = app.keyboards.firstMatch
         guard keyboard.exists else { return }
-        // A drag down dismisses it when the page behind scrolls; a short page does not scroll, so fall back to the
-        // keyboard's own return key (Search, Done, Go, Return) and last to the iPad's hide-keyboard key.
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.32))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.95))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: 800, thenHoldForDuration: 0.04)
-        if keyboard.waitForNonExistence(timeout: 3) { return }
-        // Drag the keyboard itself down, the way a person dismisses it over an interactive scroll view.
-        let top = keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
-        top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.0)), withVelocity: 600, thenHoldForDuration: 0.04)
-        if keyboard.waitForNonExistence(timeout: 3) { return }
-        // A short chat does not scroll under the drag above: flick its table, then tap its blank area.
-        let table = app.tables["chat.table"].firstMatch
-        if table.exists {
-            table.swipeDown(velocity: .fast)
-            if keyboard.waitForNonExistence(timeout: 3) { return }
-            table.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
-            if keyboard.waitForNonExistence(timeout: 3) { return }
-        }
-        // A tap on the page's own title or empty area ends editing on pages that resign on tap.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
-        if keyboard.waitForNonExistence(timeout: 3) { return }
-        for key in ["Search", "Done", "Go", "Return", "return", "Hide keyboard", "Dismiss keyboard"] {
-            let button = keyboard.buttons[key].firstMatch
-            if button.exists, button.isHittable { button.tap(); if keyboard.waitForNonExistence(timeout: 3) { return } }
-        }
-        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 6), "the keyboard goes away: \(keyboard.buttons.allElementsBoundByIndex.map(\.label))")
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 6))
     }
 
     enum MarketplaceGateway { case hermes, openClaw, installed }
