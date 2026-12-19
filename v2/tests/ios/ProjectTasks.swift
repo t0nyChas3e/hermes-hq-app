@@ -13,7 +13,7 @@ extension PhoneDock {
         func element(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
         func cell(_ id: String) -> XCUIElement { app.cells[id].firstMatch }
         func row(_ title: String) -> XCUIElement { app.cells["task-row-" + title].firstMatch }
-        func wait(_ seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
+        func until(_ seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
             let end = Date().addingTimeInterval(seconds)
             while Date() < end {
                 if condition() { return true }
@@ -132,7 +132,7 @@ extension PhoneDock {
             guard tap(app.buttons["sessions.projectTasks.prompt.link"].firstMatch, "Link") else { return }
             XCTAssertTrue(cell("sessions.projectTasks.head").waitForExistence(timeout: 10), "the Tasks block after Link")
             XCTAssertTrue(row("Shorten the launch headline").waitForExistence(timeout: 8), "its tasks appear")
-            XCTAssertTrue(wait(5) { !prompt.exists }, "the prompt is gone")
+            XCTAssertTrue(until(5) { !prompt.exists }, "the prompt is gone")
             shot(appearance + " 41a linked")
             relaunch()
             guard openProject("Brand refresh") else { return }
@@ -190,14 +190,14 @@ extension PhoneDock {
             XCTAssertTrue(app.staticTexts["All Tasks, 7"].waitForExistence(timeout: 5), "All Tasks, 7")
             shot(appearance + " 41e all open")
             guard filter(), tap(app.buttons["sessions.filter.tasks.who"].firstMatch, "Who") else { return }
-            XCTAssertTrue(wait(5) { !menuItems("sessions.filter.tasks.who.").isEmpty }, "Who has choices")
+            XCTAssertTrue(until(5) { !menuItems("sessions.filter.tasks.who.").isEmpty }, "Who has choices")
             shot(appearance + " 41e who")
             let names = menuItems("sessions.filter.tasks.who.").map(\.identifier)
             XCTAssertTrue(names.contains { $0.hasSuffix(".Everyone") }, "Everyone is a choice: \(names)")
             if let mine = menuItems("sessions.filter.tasks.who.").first(where: { $0.identifier.hasSuffix("Mine") })
                 ?? menuItems("sessions.filter.tasks.who.").first(where: { !$0.identifier.hasSuffix("Everyone") }) {
                 mine.tap()
-                XCTAssertTrue(wait(8) { !needs.exists }, "Who: the bot's task leaves")
+                XCTAssertTrue(until(8) { !needs.exists }, "Who: the bot's task leaves")
                 shot(appearance + " 41e who applied")
             }
             guard filter() else { return }
@@ -213,12 +213,12 @@ extension PhoneDock {
             shot(appearance + " 41e tag menu")
             let samples = app.buttons["sessions.filter.tasks.tag.#samples"]
             XCTAssertTrue(samples.waitForExistence(timeout: 5)); samples.tap()
-            XCTAssertTrue(wait(8) { !row("Check the fire exit signs").exists }, "Tag narrows to #samples")
+            XCTAssertTrue(until(8) { !row("Check the fire exit signs").exists }, "Tag narrows to #samples")
             XCTAssertTrue(row("Write the opening day note").exists && row("Order the oak samples").exists)
             shot(appearance + " 41e tag applied")
             guard filter(), tap(app.buttons["sessions.filter.tasks.sort"].firstMatch, "Sort") else { return }
             guard tap(app.buttons["Due Date"].firstMatch, "Due Date") else { return }
-            XCTAssertTrue(wait(6) {
+            XCTAssertTrue(until(6) {
                 row("Order the oak samples").exists && row("Order the oak samples").frame.minY < row("Write the opening day note").frame.minY
             }, "Due Date puts today's before next week's")
             shot(appearance + " 41e sorted")
@@ -232,7 +232,7 @@ extension PhoneDock {
             let foot = cell("sessions.projectTasks.foot")
             guard foot.waitForExistence(timeout: 6) else { XCTFail("No All Tasks foot"); return }
             foot.tap()
-            XCTAssertTrue(wait(10) { row("Check the fire exit signs").exists }, "the list, with every task")
+            XCTAssertTrue(until(10) { row("Check the fire exit signs").exists }, "the list, with every task")
             shot(appearance + " 41f list")
             if !cell("sessions.projectPage").isHittable {
                 let back = app.navigationBars.buttons.firstMatch
@@ -258,7 +258,7 @@ extension PhoneDock {
             again.tap(); pause(0.6)
             let third = row("Update the floor plan notes")
             swipe(third, from: 0.95, to: 0.02)
-            XCTAssertTrue(wait(8) { !third.exists }, "a full swipe left is Done")
+            XCTAssertTrue(until(8) { !third.exists }, "a full swipe left is Done")
             let undo = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Undo'")).firstMatch
             XCTAssertTrue(undo.waitForExistence(timeout: 5), "Done offers Undo")
             shot(appearance + " 41g done")
@@ -284,7 +284,7 @@ extension PhoneDock {
             again.tap(); pause(0.6)
             let third = row("Compress the photo set")
             swipe(third, from: 0.95, to: 0.02)
-            XCTAssertTrue(wait(8) { !third.exists }, "a full swipe left is Done")
+            XCTAssertTrue(until(8) { !third.exists }, "a full swipe left is Done")
         }
 
         // MARK: 41p Pictures: project page states, the Tasks page, the list.
@@ -360,7 +360,7 @@ extension PhoneDock {
             field.typeText("Pick the spring titles")
             shot(appearance + " 41c typed")
             let add = app.navigationBars.buttons["tasks.new.add"].firstMatch
-            XCTAssertTrue(wait(5) { add.isEnabled }, "Add turns on once there is a title")
+            XCTAssertTrue(until(5) { add.isEnabled }, "Add turns on once there is a title")
             add.tap()
             pause(1.5)
             closeSheet()
@@ -373,7 +373,7 @@ extension PhoneDock {
             shot(appearance + " 41c stays")
             let fold = head.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tasks'")).firstMatch
             fold.tap()
-            XCTAssertTrue(wait(6) { !item.exists }, "folded")
+            XCTAssertTrue(until(6) { !item.exists }, "folded")
             shot(appearance + " 41c folded")
             fold.tap()
             XCTAssertTrue(item.waitForExistence(timeout: 6), "unfolded")
@@ -386,7 +386,7 @@ extension PhoneDock {
             request.httpBody = Data("{\"down\": true}".utf8)
             let done = expectation(description: "add-on down")
             URLSession.shared.dataTask(with: request) { _, _, _ in done.fulfill() }.resume()
-            wait(for: [done], timeout: 10)
+            self.wait(for: [done], timeout: 10)
             relaunch()
             guard openProject("Studio renovation") else { return }
             let foot = cell("sessions.projectTasks.foot")
@@ -401,7 +401,7 @@ extension PhoneDock {
             up.httpBody = Data("{\"down\": false}".utf8)
             let ready = expectation(description: "add-on up")
             URLSession.shared.dataTask(with: up) { _, _, _ in ready.fulfill() }.resume()
-            wait(for: [ready], timeout: 10)
+            self.wait(for: [ready], timeout: 10)
             if retry.exists { retry.tap() }
             XCTAssertTrue(row("Choose the brass finish").waitForExistence(timeout: 12), "Try Again brings the tasks back")
             shot(appearance + " 41r recovered")
