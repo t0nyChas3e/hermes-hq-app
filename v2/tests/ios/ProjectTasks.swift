@@ -192,7 +192,7 @@ extension PhoneDock {
             if search.waitForExistence(timeout: 5) { search.tap(); pause(0.8); seen.append("project search: \(has(search)) kb \(app.keyboards.count)") } else { seen.append("no project search field") }
             shot(appearance + " 41z search")
             if search.exists, has(search) { search.typeText("x"); seen.append("typed in search") }
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let cancel = app.buttons["Cancel"].firstMatch; if cancel.exists { cancel.tap(); pause(0.5) }
             let head = cell("sessions.projectTasks.head")
             if head.waitForExistence(timeout: 8), tap(head.buttons["New Task"].firstMatch, "New Task") {
                 let f = app.textViews["tasks.new.title"].firstMatch.exists ? app.textViews["tasks.new.title"].firstMatch : app.textFields["tasks.new.title"].firstMatch
@@ -200,6 +200,14 @@ extension PhoneDock {
                 seen.append("sheet title autofocus: \(has(f)) kb \(app.keyboards.count)")
                 shot(appearance + " 41z sheet")
                 let x = app.buttons["sheet.close"].firstMatch; if x.exists { x.tap() }
+            }
+            // The same sheet from the Tasks page.
+            if openTasksPage(), tap(element("tasks.new"), "tasks.new") {
+                let f = app.textViews["tasks.new.title"].firstMatch.exists ? app.textViews["tasks.new.title"].firstMatch : app.textFields["tasks.new.title"].firstMatch
+                _ = f.waitForExistence(timeout: 6); pause(1.5)
+                seen.append("tasks page sheet autofocus: \(has(f)) kb \(app.keyboards.count)")
+                f.tap(); pause(0.8); seen.append("after tap: \(has(f))")
+                shot(appearance + " 41z tasks sheet")
             }
             XCTFail("probe: " + seen.joined(separator: "; "))
             return
