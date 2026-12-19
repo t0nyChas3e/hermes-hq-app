@@ -118,7 +118,7 @@ if [[ "${HQ_SIM_PROJECT_TASKS:-0}" == 1 || "${HQ_SIM_PROJECT_TASKS:-0}" == real 
   if [[ "$HQ_SIM_PROJECT_TASKS" == real ]]; then
     tasks_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
     mkdir -p "$work/tasks-data"
-    "${HQ_TASKS_PYTHON:-$HOME/Projects/hq/.venv/bin/python}" "${HQ_TASKS_SERVER:-$HOME/Projects/hq/proposals/tasks-projects-link/e2e/real_plugin_server.py}" \\
+    "${HQ_TASKS_PYTHON:-$HOME/Projects/hq/.venv/bin/python}" "${HQ_TASKS_SERVER:-$HOME/Projects/hq/proposals/tasks-projects-link/e2e/real_plugin_server.py}" \
       "$tasks_port" "$work/tasks-data" > tasks-server.log 2>&1 &
     tasks_server=$!
     for _ in $(seq 50); do curl -sf -m2 "http://127.0.0.1:$tasks_port/api/plugins/hermes-hq-push/tasks" >/dev/null && break; sleep 0.3; done

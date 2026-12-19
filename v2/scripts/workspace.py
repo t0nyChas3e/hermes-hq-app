@@ -44,7 +44,7 @@ PROJECT_TASK_TESTS = ('ProjectTaskLinkRoundTripTests', 'ProjectTaskLinkTests', '
 
 def apply_project_tasks(src):
     """The project page's Tasks block, its link to a task list and its unit tests (iPhone and iPad)."""
-    run('git', 'apply', '--directory=' + str(src.relative_to(BASE)), BASE / 'native/project-tasks.patch', cwd=BASE)
+    run('git', 'apply', '--directory=' + str(src.relative_to(BASE)), BASE / 'native/project-tasks.patch', BASE / 'native/project-tasks-fixups.patch', cwd=BASE)
     (src / 'Tests/Sessions').mkdir(parents=True, exist_ok=True)
     for name in PROJECT_TASK_TESTS:
         shutil.copy2(BASE / f'tests/ios-models/{name}.swift', src / f'Tests/Sessions/{name}.swift')
