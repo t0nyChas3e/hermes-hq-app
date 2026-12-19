@@ -15,6 +15,8 @@ import {
 import { taskDay } from '../shared/taskViews'
 import { offsetDate, type Calendar } from '../shared/taskSchedule'
 import { Button, copy, Feedback, Row, Section, useResource } from './ui'
+import { ListProjectField } from './ProjectTaskLink'
+import type { ProjectEntry } from '../shared/projectTasks'
 
 export type ApplyTaskChange = (change: TaskChange, message: string) => Promise<boolean>
 export type SubpageProps = {
@@ -592,13 +594,16 @@ export function useProtect(dirty: boolean, protect: SubpageProps['protect'], nam
   }, [dirty, protect, name])
 }
 export function TaskLists({
+  list,
   section,
   rev,
   busy,
   back,
   protect,
   apply,
-}: { section: TaskSection; rev: number } & Omit<SubpageProps, 'list' | 'bots'>) {
+  entries,
+  archived,
+}: { section: TaskSection; rev: number; entries: ProjectEntry[]; archived: string[] } & Omit<SubpageProps, 'bots'>) {
   const [value, change] = useState(section)
   const [remove, confirm] = useState(false)
   const dirty = value !== section
@@ -644,6 +649,13 @@ export function TaskLists({
             ))}
           </select>
         </label>
+        <ListProjectField
+          list={list}
+          value={value}
+          entries={entries}
+          archived={archived}
+          change={(project) => change({ ...value, project })}
+        />
         <label>
           <input
             type="checkbox"

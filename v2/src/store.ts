@@ -255,6 +255,9 @@ export interface State {
   sessionQuery?:string
   // Return from a search hit to the same window's Sessions query. Never sync or write search terms to disk.
   directoryQuery?: {gateway?:string; text:string}
+  // "All Tasks, N ›" on a project page opens the project's list; Back returns here.
+  // `open` is the project key the Projects list should show next (set on the way back).
+  projectTasks?: {profile:string; key:string; label:string; list:string; open?:boolean; focus?:string}
   modelRequest?: {key:string; sid?:string; draft?:string; model:string; provider:string; effort:string; global:boolean}
   quickRoutines?:Record<string,{action:QuickBoard['tiles'][number];lines:string[];result?:string;finished:boolean;running:boolean}>
   quickNativeGateway?:string

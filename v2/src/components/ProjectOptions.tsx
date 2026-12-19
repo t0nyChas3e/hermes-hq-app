@@ -4,8 +4,12 @@ import { get, useHQ } from '../store'
 import { ProjectAppearance } from './ProjectIconPicker'
 import { saveView } from './SessionView'
 import { Feedback, Row, Select, Toggle, useResource } from './ui'
+import { TaskListOption, type TaskStore } from './ProjectTaskLink'
+import { ShowTasksRow } from './ProjectTasks'
+import type { ProjectEntry } from '../shared/projectTasks'
 
-export function ProjectOptions({ id, name, profile }: { id: string; name: string; profile: string }) {
+type Tasks = { profile: string; store: TaskStore; project: ProjectEntry; entries: ProjectEntry[] }
+export function ProjectOptions({ id, name, profile, tasks }: { id: string; name: string; profile: string; tasks?: Tasks }) {
   const p = useHQ((s) => s.prefs.sessionPrefs)
   const [expand, open] = useState(false)
   const read = (field: string) => record(p[field])[id]
@@ -27,6 +31,11 @@ export function ProjectOptions({ id, name, profile }: { id: string; name: string
   const branch = read('projectBranchRows') === true
   return (
     <>
+      {tasks && (
+        <TaskListOption {...tasks}>
+          <ShowTasksRow project={tasks.project} />
+        </TaskListOption>
+      )}
       <Row
         right={
           <Select

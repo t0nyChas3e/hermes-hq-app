@@ -9,11 +9,9 @@ import {
   ListFilter,
   PanelLeft,
   ListChecks,
-  Reply,
-  Circle,
+  Folder,
   CircleCheck,
   ClipboardCheck,
-  Flag,
   MessageCircle,
   Plus,
   RefreshCw,
@@ -41,12 +39,13 @@ import {
 import { taskDay, taskGroups, taskPosition, taskSummary, type TaskFilter, type TaskView } from '../shared/taskViews'
 import { TaskNavigation, viewTitle } from './TaskNavigation'
 import { useTaskOrder } from './TaskOrder'
-import { TaskScheduleMenu } from './TaskScheduleMenu'
+import { TaskRow, priority, status } from './TaskRow'
 import type { Bot } from '../shared/types'
 import { useDetachAction } from '../utilityWindows'
-import { get, set, modal, guardWorkspace, selectBot, setDraft, startDraft, toast, useHQ } from '../store'
-import { Face } from './Face'
+import { get, set, modal, navigate, guardWorkspace, selectBot, setDraft, startDraft, toast, useHQ } from '../store'
 import { ReminderImport } from './ReminderImport'
+import { ListTile, lookOf, NewListFields, useProjectEntries, type NewListChoice } from './ProjectTaskLink'
+import { listLook, projectOfList } from '../shared/projectTasks'
 import { anchor, Menu, menuGroups, type Action, type MenuPoint, Button, Feedback, Row, Section, Select, Spinner, useMedia, useResource } from './ui'
 import './tasks.css'
 
@@ -58,14 +57,6 @@ const sortOptions: [string, string][] = [
   ['title', 'Title'],
   ['position', 'Manual order'],
 ]
-const priority = ['None', 'High', 'Medium', 'Low']
-const status = {
-  open: 'Open',
-  working: 'Working',
-  ready: 'Ready for you',
-  needs_you: 'Needs you',
-  done: 'Completed',
-}
 type Props = { showSearch: boolean; bot: Bot; titleSlot: HTMLSpanElement | null; protect: (kind?: string) => void }
 
 export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
@@ -88,6 +79,7 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
   const name = (id: string) => roster.get(id)?.name || id
   const data = useResource(() => window.hq.call('tasks', { profile }), [profile], true)
   const list = data.value
+  const projects = useProjectEntries(!!list?.projectLinks)
   const dates = useMemo(() => taskCalendar(language, zone), [language, zone, list])
   const { timezone } = dates
   const initial = get().workspace?.taskView
@@ -112,6 +104,7 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
   const [current, edit] = useState<HQTask>()
   const [linkDraft,setLink]=useState('')
   const [listName, nameList] = useState<string>()
+  const [listChoice, chooseList] = useState<NewListChoice>({ color: '' })
   const listing = listName !== undefined
   const [expanded, expand] = useState(false)
   const [fields, setFields] = useState<TaskFields>({})
@@ -143,6 +136,16 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
   const lists = list?.sections || []
   const activeView = view
   const section = lists.find((l) => 'list:' + l.id === activeView)
+  // "All Tasks, N ›" on a project page brought us to its list: Back and Escape return there.
+  const from = useHQ((s) => s.projectTasks)
+  const backTo = from && !from.open && section?.id === from.list ? from : undefined
+  function backToProject() {
+    if (!backTo) return
+    guardWorkspace(() => {
+      set({ projectTasks: { ...backTo, open: true } })
+      navigate('sessions', backTo.profile)
+    })
+  }
   const searching = !!query.trim()
   const logbook = activeView === 'logbook' && !searching
   const filtered = (list?.tasks || []).filter(
@@ -279,6 +282,7 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
     choose(undefined)
     keepLiteral(false)
     nameList(undefined)
+    chooseList({ color: '' })
     expand(!!task)
     setFields({})
     tags((task?.tags || []).join(', '))
@@ -296,6 +300,9 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
         event.preventDefault()
         if (selection) choose(undefined)
         else guardWorkspace(cancel)
+      } else if (backTo && !panel) {
+        event.preventDefault()
+        backToProject()
       }
     }
     window.addEventListener('hq-back', close)
@@ -314,6 +321,7 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
       reset()
       search('')
       focusWaiting(false)
+      set({ projectTasks: undefined })
       select(next)
       scrollToTop()
       pickDay(selectedDay)
@@ -410,15 +418,19 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
     fail('')
     try {
       if (listing && !toggle) {
+        const look = listChoice.project ? listLook(lookOf(listChoice.project.key)) : undefined
         const created = await window.hq.call('taskListCreate', {
           profile,
           rev: list!.rev,
           name: listName.trim(),
+          ...(listChoice.project ? { project: { key: listChoice.project.key, label: listChoice.project.label } } : {}),
+          ...(listChoice.color ? { color: listChoice.color } : {}),
+          ...(listChoice.project && lookOf(listChoice.project.key).symbol ? { icon: look!.icon } : {}),
         })
         reset()
         select(`list:${created.id}`)
         search('')
-        data.reloadWith({ ...list!, sections: [...lists, created] })
+        data.reloadWith({ ...list!, sections: [...lists.map((l) => (created.project && l.project?.key === created.project.key ? { ...l, project: undefined } : l)), { ...created, today: true }] })
         focus()
         toast('List created')
         return
@@ -568,7 +580,7 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
         )}
         {panel === 'goals' && <TaskGoals {...props} open={open} />}
         {panel === 'suggestions' && <Suggestions {...props} />}
-        {panel === 'list' && editingList && <TaskLists {...props} {...editingList} />}
+        {panel === 'list' && editingList && <TaskLists {...props} {...editingList} entries={projects.entries} archived={projects.archived} />}
       </div>
     )
   }
@@ -621,6 +633,17 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
         actions.push({ label: 'Select overdue', icon: ListChecks, action: () => beginSelection(groups[0].rows.slice(0, 200)) })
     }
     if (section) actions.push({ label: 'Edit list', icon: SlidersHorizontal, action: () => launch('list') })
+    const linkedProject = section?.project ? projectOfList(section, projects.entries) : undefined
+    if (section && linkedProject)
+      actions.push({
+        label: 'Open Project',
+        icon: Folder,
+        action: () =>
+          guardWorkspace(() => {
+            set({ projectTasks: { profile, key: linkedProject.key, label: linkedProject.label, list: section.id, open: true } })
+            navigate('sessions', profile)
+          }),
+      })
   }
   const utilities: Action[] = []
   if (list?.settings)
@@ -644,6 +667,7 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
       pending={pending}
       switchView={switchView}
       launch={launch}
+      tile={(s) => <ListTile section={s} entries={projects.entries} />}
       newList={
         listing
           ? undefined
@@ -781,6 +805,14 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
         )}
       {showSidebar && navigation}
       <div className="task-content">
+        {backTo && !current && !listing && !expanded && (
+          <div className="task-inline">
+            <button type="button" className="secondary" aria-label={'Back to ' + backTo.label} onClick={backToProject}>
+              <ChevronLeft size={16} />
+              {backTo.label}
+            </button>
+          </div>
+        )}
         {!current && (
           <>
             {selection && (
@@ -921,6 +953,17 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
                   </>
                 )}
               </div>
+            )}
+            {listing && list && (
+              <NewListFields
+                list={list}
+                entries={projects.entries}
+                archived={projects.archived}
+                name={listName ?? ''}
+                setName={nameList}
+                value={listChoice}
+                change={chooseList}
+              />
             )}
             {proposed && (
               <div className="task-inline task-preview">
@@ -1305,139 +1348,67 @@ export function Tasks({ bot, protect, titleSlot, showSearch }: Props) {
                   }
                 >
                   {group.rows.map((t, index) => {
-                    const done = t.status === 'done'
-                    const assigned = t.who !== 'me'
-                    const face = assigned ? roster.get(t.bot || 'default') : undefined
-                    const waiting = t.status === 'needs_you' || t.status === 'ready'
-                    const responder = waiting && roster.get(t.chat?.profile || t.bot || '')
-                    const listName = t.section && lists.find((l) => l.id === t.section)?.name
-                    const description = [
-                      assigned && (t.who === 'together' ? 'With ' : '') + name(t.bot || 'default'),
-                      listName && (searching || (!section && !group.view)) && listName,
-                      !!t.steps?.length &&
-                        t.steps.filter((s) => s.done).length + '/' + t.steps.length + ' steps',
-                      t.repeat,
-                      ...(t.tags?.map((tag) => '#' + tag) || []),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')
                     const due = dates.day(t.due)
-                    const dueText =
-                      (today && due === dates.today) || (upcoming && due === taskDay(t, dates))
-                        ? dates.timeLabel(t.due)
-                        : dates.label(t.due)
+                    const listName = t.section && lists.find((l) => l.id === t.section)?.name
                     return (
-                      <div
+                      <TaskRow
                         key={t.id}
-                        {...order.row(group.rows, index)}
-                        className={
-                          'task-row' +
-                          (done ? ' completed' : '') +
-                          (t.id === completed?.id ? ' just-done' : '')
+                        task={t}
+                        dates={dates}
+                        roster={roster}
+                        name={name}
+                        listName={(searching || (!section && !group.view)) && listName || undefined}
+                        dueText={
+                          (today && due === dates.today) || (upcoming && due === taskDay(t, dates))
+                            ? dates.timeLabel(t.due)
+                            : dates.label(t.due)
                         }
-                      >
-                        {selection ? (
-                          <input
-                            type="checkbox"
-                            aria-label={'Select ' + t.title}
-                            checked={selection.some((s) => s.id === t.id)}
-                            onChange={(e) =>
-                              choose(
-                                e.target.checked ? [...selection, t] : selection.filter((s) => s.id !== t.id),
+                        pending={pending}
+                        busy={busy}
+                        justDone={t.id === completed?.id}
+                        rowProps={order.row(group.rows, index)}
+                        selection={
+                          selection
+                            ? {
+                                checked: selection.some((s) => s.id === t.id),
+                                change: (checked) =>
+                                  choose(checked ? [...selection, t] : selection.filter((s) => s.id !== t.id)),
+                              }
+                            : undefined
+                        }
+                        toggle={() => void save(t, true)}
+                        open={() =>
+                          selection
+                            ? choose(
+                                selection.some((s) => s.id === t.id)
+                                  ? selection.filter((s) => s.id !== t.id)
+                                  : [...selection, t],
                               )
-                            }
-                          />
-                        ) : (
-                          <Button
-                            icon={done ? CircleCheck : Circle}
-                            size={20}
-                            plain
-                            disabled={pending}
-                            label={(done ? 'Reopen ' : 'Complete ') + t.title}
-                            onClick={() => void save(t, true)}
-                          />
-                        )}
-                        <button
-                          type="button"
-                          data-task={t.id}
-                          disabled={busy}
-                          onClick={() =>
-                            selection
-                              ? choose(
-                                  selection.some((s) => s.id === t.id)
-                                    ? selection.filter((s) => s.id !== t.id)
-                                    : [...selection, t],
-                                )
-                              : open(t)
-                          }
-                        >
-                          <span className="sr-only">Open </span>
-                          <span className="task-copy">
-                            <span className="task-name">{t.title}</span>
-                            {(description || (!done && (t.status_note || t.status !== 'open'))) && (
-                              <small className="task-update">
-                                {face && <Face size={15} still bot={face} />}
-                                {description && <span className="task-meta">{description}</span>}
-                                {!done && (t.status_note || t.status !== 'open') && (
-                                  <span className={'task-status ' + t.status}>
-                                    {t.status_note || status[t.status]}
-                                  </span>
-                                )}
-                              </small>
-                            )}
-                          </span>
-                          {!done && !!t.priority && (
-                            <Flag
-                              className={'task-priority level-' + t.priority}
-                              size={14}
-                              aria-label={priority[t.priority] + ' priority'}
+                            : open(t)
+                        }
+                        reply={(responder) => {
+                          if (t.chat) void selectBot(t.chat.profile, t.chat.session_id)
+                          else if (mac && t.bot && t.who !== 'me') guardWorkspace(() => void reviewTaskChat(t, true))
+                          else
+                            startDraft(
+                              responder.id,
+                              ['About “' + t.title + '” (task ' + t.id + ')', t.status_note, 'My reply']
+                                .filter(Boolean)
+                                .join('\n\n') + '\n',
+                            )
+                        }}
+                        schedule={(day) => void schedule(t, day)}
+                        reorder={
+                          sort === 'position' && !selection && !pending && t.status !== 'done' && !logbook ? (
+                            <Reorder
+                              label={t.title}
+                              index={index}
+                              count={group.rows.length}
+                              onMove={(delta) => order.move(group.rows, index, index + delta)}
                             />
-                          )}
-                          {due && (
-                            <small className={done || selection ? 'task-due' : 'sr-only'}>
-                              {dates.label(t.due)}
-                            </small>
-                          )}
-                        </button>
-                        {responder && !selection && (
-                          <button
-                            className="task-reply"
-                            aria-label={'Reply to ' + responder.name + ' about ' + t.title}
-                            title={t.chat ? 'Continue task chat' : 'Open a reply draft for review'}
-                            disabled={pending}
-                            onClick={() => {
-                              if (t.chat) void selectBot(t.chat.profile, t.chat.session_id)
-                              else if (mac && t.bot && t.who!=='me') guardWorkspace(()=>void reviewTaskChat(t,true))
-                              else
-                                startDraft(
-                                  responder.id,
-                                  ['About “' + t.title + '” (task ' + t.id + ')', t.status_note, 'My reply']
-                                    .filter(Boolean)
-                                    .join('\n\n') + '\n',
-                                )
-                            }}
-                          >
-                            <Reply size={15} /> Reply
-                          </button>
-                        )}
-                        {!done && !selection && (
-                          <TaskScheduleMenu
-                            task={t}
-                            dates={dates}
-                            dueText={dueText}
-                            disabled={pending}
-                            schedule={(day) => void schedule(t, day)}
-                          />
-                        )}
-                        {sort === 'position' && !selection && !pending && !done && !logbook && (
-                          <Reorder
-                            label={t.title}
-                            index={index}
-                            count={group.rows.length}
-                            onMove={(delta) => order.move(group.rows, index, index + delta)}
-                          />
-                        )}
-                      </div>
+                          ) : undefined
+                        }
+                      />
                     )
                   })}
                 </Section>

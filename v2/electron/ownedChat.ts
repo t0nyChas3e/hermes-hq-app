@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto'
 import type {CanonicalSnapshot, SessionMutateResult} from '../vendor/hermes/gateway-contract.generated'
 import type {GatewayClient} from '../vendor/hermes/node/gateway-client'
 
-type Request = {title:string; request_id:string; hidden:true; follow_profile_config:true}
+type Request = {title:string; request_id:string; hidden:true; follow_profile_config:true; cwd?:string}
 const changed = 'The task or group chat could not be confirmed. Nothing was sent.'
 
 // Some Hermes clients accept hidden at creation. Others reject that option

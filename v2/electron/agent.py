@@ -5,6 +5,7 @@ dependency loader. No request is evaluated as code, interpolated into a command,
 """
 import asyncio
 import contextlib
+import copy
 import hashlib
 import json
 import math
@@ -1680,7 +1681,7 @@ def shared_tasks(request, home, op):
         result = store.list_response(None)
         for task in result["tasks"]:
             displayed_task(task)
-        out = {key: result[key] for key in ("rev", "tasks", "sections", "fields", "files", "settings", "goals", "offers")
+        out = {key: result[key] for key in ("rev", "tasks", "sections", "fields", "files", "settings", "goals", "offers", "project_links")
                if key in result}
         out["goal_bots"] = teams and result.get("goal_bots") is True
         out["repeats"] = list(getattr(tasks, "REPEATS", ()))
@@ -1888,7 +1889,20 @@ def shared_tasks(request, home, op):
             require(store.rev() == (request if creating else change)["rev"],
                     "Tasks changed in HQ. Refresh before changing a list.")
             sections = store._read_sections(db)
+            saved = {s["id"]: copy.deepcopy(s) for s in sections}
             section = {"name": request["name"]} if creating else change["section"]
+            if creating and request.get("project"):
+                section["project"] = request["project"]
+            if creating:
+                for key in ("color", "icon"):   # a new list can wear a project's colour and symbol
+                    if request.get(key):
+                        section[key] = request[key]
+            if "project" in section and (section["project"] or not creating):
+                # Linking is the add-on's own write; an older add-on would drop the key without a word.
+                require(hasattr(tasks, "_clean_project_link") and hasattr(tasks, "_one_list_per_project"),
+                        "Update the Hermes HQ push add-on to link projects.")
+                require(section["project"] is None or tasks._clean_project_link(section["project"]),
+                        "Choose a project to link.")
             old = next((s for s in sections if s["id"] == section.get("id")), None)
             require(creating or old, "This list no longer exists.")
             if change.get("remove"):
@@ -1903,10 +1917,13 @@ def shared_tasks(request, home, op):
                     sections.append(entry)
                 else:
                     sections[sections.index(old)] = entry
+            if hasattr(tasks, "_one_list_per_project"):
+                # 1:1: the list that just took a project keeps it; the old holder loses it.
+                tasks._one_list_per_project(sections, saved)
             store._save_sections(db, sections)
             store._bump_rev(db)
         if creating:
-            return {"id": entry["id"], "name": entry["name"]}
+            return {"id": entry["id"], "name": entry["name"], **{k: entry[k] for k in ("project", "color", "icon") if entry.get(k)}}
         return snapshot()
 
     try:
@@ -1951,7 +1968,10 @@ def shared_tasks(request, home, op):
             personal = bool(task and task.get("who") == "me")
             if personal:
                 choices = ((task.get("source") or {}).get("profile"), task.get("created_by"), "default")
-                require(bot in choices and bot != "you", "Review the Bot that captured this task.")
+                # In a linked project's folder the project's own Bot may take it (the window checked the folder).
+                project = ((next((x for x in store.get_sections() if x.get("id") == task.get("section")), None) or {}).get("project") or {}).get("key")
+                require(bot != "you" and (bot in choices or (project and project == request.get("cwd") and not task.get("chat"))),
+                        "Review the Bot that captured this task.")
             require(task and task["rev"] == request["rev"] and (personal or task.get("bot") == bot) and
                     task["status"] != "done" and
                     (task.get("chat") or {}).get("profile") != bot,

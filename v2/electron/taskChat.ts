@@ -1,12 +1,13 @@
 import {createHash} from 'node:crypto'
 import type {CanonicalSnapshot} from '../vendor/hermes/gateway-contract.generated'
+import {projectFolder} from '../src/shared/taskActions'
 import {taskChatTarget, type HQTask, type TaskChatRequest, type TaskList} from '../src/shared/tasks'
 
 export type StoreChatLink = TaskChatRequest & { session_id:string }
 type Services = {
   owner:(profile:string)=>string|undefined
   list:(request:{profile:string})=>Promise<TaskList>
-  create:(profile:string, request:{title:string;hidden:true;follow_profile_config:true;request_id:string},verify:()=>void)=>Promise<CanonicalSnapshot>
+  create:(profile:string, request:{title:string;hidden:true;follow_profile_config:true;request_id:string;cwd?:string},verify:()=>void)=>Promise<CanonicalSnapshot>
   link:(request:StoreChatLink)=>Promise<HQTask>
 }
 
@@ -17,7 +18,8 @@ const changed = 'This task or its Bot changed. Refresh Tasks and review it again
 export function taskChats(services:Services) {
   const pending = new Set<string>()
   return async (request:TaskChatRequest) => {
-    const {profile,id,rev,bot} = request
+    const {profile,id,rev,bot,cwd} = request
+    if (cwd!==undefined && (typeof cwd!=='string' || !cwd || cwd.length>512)) throw Error(changed)
     if (typeof profile !== 'string' || typeof bot !== 'string' || typeof id !== 'string' ||
         !id || id.length>128 || !Number.isSafeInteger(rev) || rev<0) throw Error(changed)
     const owner = services.owner(bot)
@@ -34,7 +36,17 @@ export function taskChats(services:Services) {
       const matches=list.tasks.filter(t=>t.id===id)
       const task=matches[0]
       if (list.enabled===false || matches.length!==1 || !task || task.rev!==rev ||
-          taskChatTarget(task,id=>!!services.owner(id))!==bot || task.status==='done') throw Error(changed)
+          task.status==='done') throw Error(changed)
+      // A personal task without a chat may open with the project's Bot, but only in its project folder.
+      const target=taskChatTarget(task,id=>!!services.owner(id))
+      if (target!==bot && !(cwd!==undefined && task.who==='me' && !task.chat)) throw Error(changed)
+      // A folder is accepted only when it is the folder of the project this
+      // task's own list is linked to. The window cannot name any other folder.
+      if (cwd!==undefined) {
+        const project=list.sections?.find(s=>s.id===task.section)?.project
+        if (!project || !projectFolder(project.key) || project.key!==cwd)
+          throw Error('This task’s list is not linked to that project folder. Refresh Tasks and try again.')
+      }
       if (task.chat) {
         if (task.chat.profile!==bot) throw Error(changed)
         return task
@@ -43,8 +55,8 @@ export function taskChats(services:Services) {
       const title='Task: '+(name.length>70?name.slice(0,69).join('')+'…':name.join(''))+' · '+id.slice(0,6)
       // Repeating a failed bind on the same revision reuses the same empty
       // session on gateways supporting idempotent creation.
-      const request_id=createHash('sha256').update(JSON.stringify(['hq-task',owner,id,task.created_at,rev])).digest('hex').slice(0,32)
-      const fresh=await services.create(bot,{title,hidden:true,follow_profile_config:true,request_id},verify)
+      const request_id=createHash('sha256').update(JSON.stringify(cwd===undefined?['hq-task',owner,id,task.created_at,rev]:['hq-task',owner,id,task.created_at,rev,cwd])).digest('hex').slice(0,32)
+      const fresh=await services.create(bot,{title,hidden:true,follow_profile_config:true,request_id,...(cwd===undefined?{}:{cwd})},verify)
       verify()
       const sid=fresh.stored_session_id || fresh.session_id
       if (!sid || sid.length>200 || /[\s\u0000-\u001f]/.test(sid) ||
@@ -53,7 +65,7 @@ export function taskChats(services:Services) {
           fresh.message_count!==0 || fresh.running || fresh.pending?.length || fresh.prompts?.length ||
           fresh.messages?.length || fresh.open_requests?.length || fresh.info?.archived)
         throw Error('Could not confirm an empty task chat. No request was sent.')
-      const saved=await services.link({profile,id,rev,bot,session_id:sid})
+      const saved=await services.link({profile,id,rev,bot,session_id:sid,...(cwd===undefined?{}:{cwd})})
       verify()
       if (saved.id!==id || (saved.who!=='me' && saved.bot!==bot) || saved.chat?.profile!==bot || saved.chat.session_id!==sid)
         throw Error(changed)

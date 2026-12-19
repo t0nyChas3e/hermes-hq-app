@@ -1,7 +1,7 @@
 import { PageHeading } from './PageHeading'
-import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, Maximize2, Search, SquarePen } from 'lucide-react'
-import { guardWorkspace, modal, navigate, openAgent, openSessionDraft, set, settings, startDraft, useHQ } from '../store'
+import { get, guardWorkspace, modal, navigate, openAgent, openSessionDraft, set, settings, startDraft, useHQ } from '../store'
 import type { Bot, Thread } from '../shared/types'
 import { destinations, type Workspace } from '../workspace'
 import type { FeatureProps } from './agent/AgentHub'
@@ -163,10 +163,17 @@ export default function WorkPage({
 
 function Sessions({ bot, panel }: { bot: Bot; panel: boolean }) {
   const projects = useHQ(s => s.host?.engine !== 'openclaw' && !s.prefs.hideSessionProjects)
-  const [choice, select] = useState<'Chats' | 'Projects'>('Chats')
+  // Back from a project's list in Tasks returns to that project.
+  const returning = useHQ(s => !!s.projectTasks?.open)
+  const [choice, select] = useState<'Chats' | 'Projects'>(() => get().projectTasks?.open ? 'Projects' : 'Chats')
   const view = projects ? choice : 'Chats'
-  const [visited, visit] = useState(false)
+  const [visited, visit] = useState(() => !!get().projectTasks?.open)
   const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!returning) return
+    select('Projects')
+    visit(true)
+  }, [returning])
   useLayoutEffect(() => {
     if (panel || document.querySelector('#workspace-more:popover-open')) return
     const section = root.current?.querySelector<HTMLElement>(':scope > div:not([hidden]):not(.sessions-tabs)')

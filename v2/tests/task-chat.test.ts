@@ -96,3 +96,49 @@ test('task chat requests keep visible notes and step assignments in the editable
   assert.match(request,/\(Task id task-718\)$/)
   assert.match(taskRequest({...task,who:'bot'}),/^Please start on this now/)
 })
+
+test('a task chat starts in a folder only when it is the folder of the project the task’s list is linked to',async()=>{
+  const folder='/work/studio'
+  const filed={...task,rev:4,section:'studio'}
+  const linked={...filed,rev:4,chat:{profile:'atlas',session_id:'fresh'}}
+  const lists=(project?:{key:string;label:string})=>async()=>normalizeTaskList({
+    rev:4,tasks:[filed],sections:[{id:'studio',name:'Studio',...(project?{project}:{})},{id:'other',name:'Other',project:{key:'/work/other',label:'Other'}}],
+  })
+  const made:Record<string,unknown>[]=[]
+  const service=(list:ReturnType<typeof lists>)=>({
+    owner:()=> 'one',
+    list,
+    create:async(_bot:string,params:Record<string,unknown>)=>{made.push(params);return confirmation},
+    link:async()=>linked,
+  })
+  const ask={...request,rev:4,cwd:folder}
+  assert.deepEqual(await taskChats(service(lists({key:folder,label:'Studio'})))(ask),linked)
+  assert.equal(made[0].cwd,folder)
+  // The same request without a folder still works and sends none.
+  await taskChats(service(lists({key:folder,label:'Studio'})))({...request,rev:4})
+  assert.equal('cwd' in made[1],false)
+  const refuse=async(list:ReturnType<typeof lists>,body:object)=>{
+    const before=made.length
+    await assert.rejects(taskChats(service(list))({...ask,...body} as never),/linked to that project|changed/)
+    assert.equal(made.length,before,'nothing is created for a refused folder')
+  }
+  await refuse(lists({key:folder,label:'Studio'}),{cwd:'/work/other'})          // another project's folder
+  await refuse(lists({key:folder,label:'Studio'}),{cwd:'/'})                    // any folder
+  await refuse(lists({key:folder,label:'Studio'}),{cwd:''})
+  await refuse(lists({key:folder,label:'Studio'}),{cwd:42})
+  await refuse(lists(),{})                                                      // list has no project
+  await refuse(lists({key:'id:atlas/p1',label:'Notes'}),{cwd:'id:atlas/p1'})    // project without a folder
+  await assert.rejects(taskChats({...service(lists()),list:async()=>normalizeTaskList({rev:4,tasks:[{...filed,section:null}],sections:[]})})(ask),/linked to that project/)
+})
+
+test('a personal task may open with the project’s Bot only in the folder its list is linked to',async()=>{
+  const personal={id:'t1',rev:4,title:'Print the plans',status:'open',who:'me',section:'design'}
+  const list=(project?:{key:string;label:string})=>async()=>normalizeTaskList({rev:4,tasks:[personal],sections:[{id:'design',name:'Design',...(project?{project}:{})}]})
+  const service={owner:()=>'one',list:list({key:'/work/Design',label:'Design'}),create:async()=>({...confirmation,info:{...confirmation.info,title:'Task: Print the plans · t1'}}),
+    link:async()=>({...task,id:'t1',who:'me' as const,bot:null,chat:{profile:'atlas',session_id:'fresh'}})}
+  const ask={profile:'jasper',id:'t1',rev:4,bot:'atlas'}
+  await assert.rejects(taskChats(service)(ask),/changed/)
+  await assert.rejects(taskChats(service)({...ask,cwd:'/elsewhere'}),/not linked/)
+  await assert.rejects(taskChats({...service,list:list()})({...ask,cwd:'/work/Design'}),/not linked/)
+  assert.equal((await taskChats(service)({...ask,cwd:'/work/Design'})).chat?.profile,'atlas')
+})
