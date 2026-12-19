@@ -233,7 +233,8 @@ extension PhoneDock {
             shot(appearance + " 41e menu")
             app.buttons["sessions.filter.tasks.showing"].tap()
             guard tap(app.buttons["All Open"].firstMatch, "All Open") else { return }
-            XCTAssertTrue(cell("sessions.projectTasks.foot").waitForExistence(timeout: 8))
+            XCTAssertTrue(cell("sessions.projectTasks.foot").waitForExistence(timeout: 8) || reveal(cell("sessions.projectTasks.foot")))
+            reveal(cell("sessions.projectTasks.foot"))
             XCTAssertTrue(app.staticTexts["All Tasks, 7"].waitForExistence(timeout: 5), "All Tasks, 7")
             shot(appearance + " 41e all open")
             guard filter(), tap(app.buttons["sessions.filter.tasks.who"].firstMatch, "Who") else { return }
@@ -286,7 +287,9 @@ extension PhoneDock {
                 let back = app.navigationBars.buttons.firstMatch
                 XCTAssertTrue(back.exists); back.tap()
             }
-            XCTAssertTrue(cell("sessions.projectPage").waitForExistence(timeout: 8), "the project is there again")
+            // Scrolled where it was left, so the header may be off screen: the project's own back button or its Tasks foot say it is the page.
+            XCTAssertTrue(cell("sessions.projectPage").waitForExistence(timeout: 8) || app.buttons["sessions.projectPage.back"].exists
+                          || cell("sessions.projectTasks.foot").exists, "the project is there again")
             shot(appearance + " 41f back")
         }
 
@@ -375,7 +378,7 @@ extension PhoneDock {
             guard openStudio(), openTasksPage() else { return }
             guard chooseView("All Lists") else { return }
             let newList = app.buttons.matching(NSPredicate(format: "label CONTAINS 'New List'")).firstMatch
-            guard tap(newList, "New List") else { return }
+            guard scrollMenu(to: newList), tap(newList, "New List") else { return }
             let name = app.textFields["tasks.list-new.name"].firstMatch
             XCTAssertTrue(name.waitForExistence(timeout: 8), "the New List sheet")
             pause(1)
