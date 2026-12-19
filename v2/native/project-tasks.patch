@@ -1437,7 +1437,7 @@ index 0000000..c336b89
 +                    if foldable {
 +                        Image(systemName: "chevron.down")
 +                            .font(Font.hq(.caption2, weight: .semibold))
-+                            .foregroundStyle(Color.hqLabel3)
++                            .foregroundStyle(Color.hqLabel2)
 +                            .rotationEffect(.degrees(folded ? -90 : 0))
 +                            .accessibilityHidden(true)
 +                    }
@@ -1483,7 +1483,7 @@ index 0000000..c336b89
 +            if chevron {
 +                Image(systemName: "chevron.right")
 +                    .font(Font.hq(.caption2, weight: .semibold))
-+                    .foregroundStyle(Color.hqLabel3)
++                    .foregroundStyle(Color.hqLabel2)
 +                    .accessibilityHidden(true)
 +            }
 +            Spacer(minLength: 0)

@@ -215,6 +215,9 @@ if [[ "${HQ_SIM_REDUCE_MOTION:-0}" = 1 ]]; then
   xcrun simctl bootstatus "$device" >> boot.log
   xcrun simctl spawn "$device" defaults read com.apple.Accessibility ReduceMotionEnabled | grep -qx 1
 fi
+if [[ "${HQ_SIM_CONTRAST:-0}" == 1 ]]; then
+  xcrun simctl ui "$device" increase_contrast enabled
+fi
 xcrun simctl status_bar "$device" override --time "9:41" --batteryState charged --batteryLevel 100
 if [[ -f UITests/controls.txt ]]; then
   xcrun simctl ui "$device" appearance "${HQ_SIM_APPEARANCE:-light}"
