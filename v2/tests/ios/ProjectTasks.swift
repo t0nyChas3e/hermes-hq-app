@@ -104,6 +104,23 @@ extension PhoneDock {
             item.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5))
                 .press(forDuration: 0.1, thenDragTo: item.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5)))
         }
+        /// At the largest type sizes only a few rows fit: scroll the list until the item is on screen, clear of the floating
+        /// search bar at the bottom and the header at the top. Returns whether it got there.
+        @discardableResult func reveal(_ item: XCUIElement) -> Bool {
+            let window = app.windows.firstMatch.frame
+            let top = window.minY + window.height * 0.18, bottom = window.minY + window.height * (phone ? 0.72 : 0.86)
+            let list = app.collectionViews.matching(NSPredicate(format: "identifier != 'more.list'")).firstMatch
+            for attempt in 0..<10 {
+                if item.exists, item.frame.minY >= top, item.frame.maxY <= bottom { return true }
+                guard list.exists else { return item.exists }
+                let down = item.exists ? item.frame.minY < top : attempt >= 5   // above the band: pull down; unseen: up first, then down
+                let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.35 : 0.65))
+                let to = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.65 : 0.35))
+                from.press(forDuration: 0.05, thenDragTo: to)
+                pause(0.3)
+            }
+            return item.exists
+        }
         func menuItems(_ prefix: String) -> [XCUIElement] {
             app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).allElementsBoundByIndex
         }
@@ -248,7 +265,8 @@ extension PhoneDock {
         step("41f all tasks and back") {
             guard openStudio() else { return }
             let foot = cell("sessions.projectTasks.foot")
-            guard foot.waitForExistence(timeout: 6) else { XCTFail("No All Tasks foot"); return }
+            _ = foot.waitForExistence(timeout: 6) || reveal(foot)
+            guard reveal(foot) else { XCTFail("No All Tasks foot"); dump("no-foot"); return }
             foot.tap()
             XCTAssertTrue(until(10) { row("Check the fire exit signs").exists }, "the list, with every task")
             shot(appearance + " 41f list")
@@ -264,17 +282,20 @@ extension PhoneDock {
         step("41g project page swipes") {
             guard openStudio() else { return }
             let item = row("Update the floor plan notes")
-            guard item.waitForExistence(timeout: 8) else { XCTFail("No task row"); return }
+            guard item.waitForExistence(timeout: 8) || reveal(item) else { XCTFail("No task row"); return }
+            reveal(item)
             swipe(item, from: 0.9, to: 0.35); pause(0.5)
             XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 4) && app.buttons["Delete"].exists, "left: Done · Delete")
             shot(appearance + " 41g swipe left")
             item.tap(); pause(0.6)
             let again = row("Update the floor plan notes")
+            reveal(again)
             swipe(again, from: 0.1, to: 0.6)
             XCTAssertTrue(app.buttons["Work on It"].waitForExistence(timeout: 4), "right: Work on It")
             shot(appearance + " 41g swipe right")
             again.tap(); pause(0.6)
             let third = row("Update the floor plan notes")
+            reveal(third)
             swipe(third, from: 0.95, to: 0.02)
             XCTAssertTrue(until(8) { !third.exists }, "a full swipe left is Done")
             let undo = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Undo'")).firstMatch
