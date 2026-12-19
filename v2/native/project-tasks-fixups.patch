@@ -1,0 +1,100 @@
+diff --git a/App/Sessions/ProjectPage.swift b/App/Sessions/ProjectPage.swift
+index 7376969..f95ef7d 100644
+--- a/App/Sessions/ProjectPage.swift
++++ b/App/Sessions/ProjectPage.swift
+@@ -225,39 +225,64 @@ struct ProjectPageHeader: View {
+             .contentShape(Rectangle())
+     }
+ 
+-    @ViewBuilder private var identity: some View {
+-        HStack(spacing: dp(8)) {
+-            if let onLook {
+-                Button(action: onLook) { tile }
+-                    .buttonStyle(.plain)
+-                    .help("Change Icon & Color")
+-                    .accessibilityLabel("Change Icon and Color")
+-                    .accessibilityValue(look.accessibleLook)
+-                    .accessibilityIdentifier("sessions.projectPage.look")
+-            } else {
+-                tile.accessibilityIdentifier("sessions.projectPage.look")
+-            }
+-            if let onSwitchProject, switcherProjects.contains(where: { !$0.archived && $0.key != folder }) {
+-                projectSwitcherMenu(onPick: onSwitchProject)
+-            } else {
+-                projectTitle
++    @ViewBuilder private var lookControl: some View {
++        if let onLook {
++            Button(action: onLook) { tile }
++                .buttonStyle(.plain)
++                .help("Change Icon & Color")
++                .accessibilityLabel("Change Icon and Color")
++                .accessibilityValue(look.accessibleLook)
++                .accessibilityIdentifier("sessions.projectPage.look")
++        } else {
++            tile.accessibilityIdentifier("sessions.projectPage.look")
++        }
++    }
++
++    @ViewBuilder private var titleControl: some View {
++        if let onSwitchProject, switcherProjects.contains(where: { !$0.archived && $0.key != folder }) {
++            projectSwitcherMenu(onPick: onSwitchProject)
++        } else {
++            projectTitle
++        }
++    }
++
++    @ViewBuilder private var trailingControls: some View {
++        HStack(spacing: 0) {
++            if let actions, let onFavorite = actions.onFavorite {
++                Button(action: onFavorite) {
++                    Image(systemName: actions.favorite ? "star.fill" : "star")
++                        .font(Font.hq(.body, weight: .medium))
++                        .foregroundStyle(Color.hqLabel2)
++                        .frame(minWidth: controlHeight, minHeight: controlHeight)
++                        .contentShape(Rectangle())
++                }
++                .buttonStyle(.plain)
++                .help(actions.favorite ? "Remove from Favorites" : "Add to Favorites")
++                .accessibilityLabel(actions.favorite ? "Remove from Favorites" : "Add to Favorites")
++                .accessibilityIdentifier("sessions.projectPage.favorite")
+             }
+-            Spacer(minLength: 0)
+-            HStack(spacing: 0) {
+-                if let actions, let onFavorite = actions.onFavorite {
+-                    Button(action: onFavorite) {
+-                        Image(systemName: actions.favorite ? "star.fill" : "star")
+-                            .font(Font.hq(.body, weight: .medium))
+-                            .foregroundStyle(Color.hqLabel2)
+-                            .frame(minWidth: controlHeight, minHeight: controlHeight)
+-                            .contentShape(Rectangle())
+-                    }
+-                    .buttonStyle(.plain)
+-                    .help(actions.favorite ? "Remove from Favorites" : "Add to Favorites")
+-                    .accessibilityLabel(actions.favorite ? "Remove from Favorites" : "Add to Favorites")
+-                    .accessibilityIdentifier("sessions.projectPage.favorite")
++            moreButton(menu)
++        }
++    }
++
++    /// [tasks-projects] At the largest type sizes the name gets its own full-width line: squeezed between the icon
++    /// and the buttons it broke mid-word ("renova-tion") over three lines.
++    @ViewBuilder private var identity: some View {
++        if typeSize.isAccessibilitySize {
++            VStack(alignment: .leading, spacing: dp(6)) {
++                HStack(spacing: dp(8)) {
++                    lookControl
++                    Spacer(minLength: 0)
++                    trailingControls
+                 }
+-                moreButton(menu)
++                titleControl
++            }
++        } else {
++            HStack(spacing: dp(8)) {
++                lookControl
++                titleControl
++                Spacer(minLength: 0)
++                trailingControls
+             }
+         }
+     }

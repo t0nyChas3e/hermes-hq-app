@@ -1,0 +1,3128 @@
+diff --git a/App/AppModel.swift b/App/AppModel.swift
+index 86e304c..4660e49 100644
+--- a/App/AppModel.swift
++++ b/App/AppModel.swift
+@@ -465,9 +465,10 @@ final class AppModel: AppServices {
+ 
+     /// [tasks] A task's own chat: born hidden (never in Sessions, nor the desktop app's sidebar) under `sessionTitle`,
+     /// headed `shownTitle` here; `created` gets the stored id once the gateway made it, so the task can keep it.
+-    func taskChat(for bot: Bot, sessionTitle: String, shownTitle: String,
++    /// [tasks-projects] `folder`: a task of a list linked to a project starts in the project's root folder (still hidden).
++    func taskChat(for bot: Bot, sessionTitle: String, shownTitle: String, folder: String? = nil,
+                   created: @escaping @MainActor (String) -> Void) -> ChatSessionModel {
+-        let chat = freshChat(for: bot, folder: nil, shownTitle: shownTitle,
++        let chat = freshChat(for: bot, folder: folder, shownTitle: shownTitle,
+                              extra: ["title": .string(sessionTitle), "hidden": true], created: created)
+         // [tasks] Opening the task's page makes no chat: the first message (or starting to write) does.
+         if let live = chat as? LiveChatSession {
+@@ -906,6 +907,9 @@ final class AppModel: AppServices {
+             sessions.resetOrders()                 // [manual-order]
+             sessions.resetProjectBotChoices()      // [project-default-bot]
+             sessions.resetProjectSettings()        // [project-settings]
++            for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("tasks.projectPrompt.notNow.") || key.hasPrefix("tasks.projectFolded.") {
++                UserDefaults.standard.removeObject(forKey: key)   // [tasks-projects] a Not Now from an earlier run
++            }
+             // Reproducible project screenshots and UI tests using the same preferences as the picker.
+             if let data = ProcessInfo.processInfo.environment["HQN_PROJECT_PRESETS"]?.data(using: .utf8) {
+                 struct Preset: Decodable { let key: String; let symbol: String?; let color: Int?; let favorite: Bool?; let bot: String? }
+diff --git a/App/Mac/MacSidebar.swift b/App/Mac/MacSidebar.swift
+index 917ad5f..0979170 100644
+--- a/App/Mac/MacSidebar.swift
++++ b/App/Mac/MacSidebar.swift
+@@ -2659,6 +2659,7 @@ final class MacSidebar: UIView {
+             }
+             countsByProject[pKey] = entry
+         }
++        ProjectTasksBlock.addCounts(to: &countsByProject, keys: pills.map(\.key), sessions: store)   // [tasks-projects] chats + tasks
+         let hasProjects = !pills.isEmpty
+         let hidden = !hasProjects || sessionsProjectsFolded
+         let sig = "\(hidden)|\(totalChats)|" + pills.map { pill in
+diff --git a/App/Pages/Goals/GoalChatPage.swift b/App/Pages/Goals/GoalChatPage.swift
+index ea3121f..d7d18b3 100644
+--- a/App/Pages/Goals/GoalChatPage.swift
++++ b/App/Pages/Goals/GoalChatPage.swift
+@@ -41,7 +41,7 @@ enum GoalChats {
+                                                            lastActive: nil, source: nil, unread: false, isRunning: false))
+         } else {
+             let id = goal.id
+-            model = context.pages.taskChat(for: bot, sessionTitle: sessionTitle(goal), shownTitle: goal.title) { stored in
++            model = context.pages.taskChat(for: bot, sessionTitle: sessionTitle(goal), shownTitle: goal.title, folder: nil) { stored in
+                 let made = TodoChat(profile: bot.id, sessionId: stored)
+                 remember(made, goal: id, account: account)
+                 Task { _ = await store.patchGoal(id, ["chat": made.json]) }
+diff --git a/App/Pages/PagesServices.swift b/App/Pages/PagesServices.swift
+index fdcec5f..dea369b 100644
+--- a/App/Pages/PagesServices.swift
++++ b/App/Pages/PagesServices.swift
+@@ -17,7 +17,8 @@ protocol PagesServices: AnyObject {
+     /// [tile-chats] A tile's own fresh chat (New Tile, Change…): born hidden from every list, opened from its tile.
+     func tileChat(for bot: Bot) -> ChatSessionModel
+     /// [tasks] A task's own chat, born hidden from every list (AppModel.taskChat).
+-    func taskChat(for bot: Bot, sessionTitle: String, shownTitle: String,
++    /// [tasks-projects] `folder`: where it starts, for a task of a list linked to a project.
++    func taskChat(for bot: Bot, sessionTitle: String, shownTitle: String, folder: String?,
+                   created: @escaping @MainActor (String) -> Void) -> ChatSessionModel
+     /// [tiles] A bot's own model's name ("Sonnet 5"), for a tile's job that names none; nil when unknown.
+     func botModelName(_ profile: String) -> String?
+@@ -31,7 +32,7 @@ extension PagesServices {
+     /// Services with no hidden chats of their own (demos, tests): a fresh chat as `newChat` makes it.
+     func tileChat(for bot: Bot) -> ChatSessionModel { newChat(for: bot, folder: nil) }
+     func botModelName(_ profile: String) -> String? { nil }
+-    func taskChat(for bot: Bot, sessionTitle: String, shownTitle: String,
++    func taskChat(for bot: Bot, sessionTitle: String, shownTitle: String, folder: String?,
+                   created: @escaping @MainActor (String) -> Void) -> ChatSessionModel {
+         UnavailableChat(title: shownTitle, profile: bot.id, head: bot.head)
+     }
+diff --git a/App/Pages/Tasks/NewTaskListSheet.swift b/App/Pages/Tasks/NewTaskListSheet.swift
+new file mode 100644
+index 0000000..7e8c9c2
+--- /dev/null
++++ b/App/Pages/Tasks/NewTaskListSheet.swift
+@@ -0,0 +1,136 @@
++// [tasks-projects] Owner 2026-12-13: "New List: Name + Project". The sheet behind Tasks' New List… when the add-on keeps
++// project links: a name, and the project the list is the task list of (projects with no list first, none archived).
++// Without links, or with no project to pick, New List stays the name-only question it was.
++
++import SwiftUI
++import UIKit
++
++@MainActor @Observable
++final class NewTaskListModel {
++    let store: TasksStore
++    let picks: [ProjectPick]
++    var name = "" { didSet { if name != oldValue, !settingName { nameTyped = !name.isEmpty } } }
++    var project: ProjectPick? {
++        didSet {
++            // A project with no name typed yet lends its own: "Demo" for the list of the Demo project.
++            guard !nameTyped else { return }
++            settingName = true; name = project?.entry.label ?? ""; settingName = false
++        }
++    }
++    private var nameTyped = false
++    private var settingName = false
++    @ObservationIgnored weak var controller: UIViewController?
++    @ObservationIgnored var onMade: ((TodoUserSection) -> Void)?
++    private(set) var saving = false
++
++    init(store: TasksStore, picks: [ProjectPick], preselect: ProjectPick? = nil) {
++        self.store = store
++        self.picks = picks
++        project = preselect
++        if let preselect { settingName = true; name = preselect.entry.label; settingName = false }
++    }
++
++    var clean: String { String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)) }
++    var canAdd: Bool { !clean.isEmpty && !saving }
++
++    /// Add waits for a name.
++    func bind(_ item: UIBarButtonItem) {
++        item.isEnabled = canAdd
++        withObservationTracking { _ = canAdd } onChange: { [weak self, weak item] in
++            DispatchQueue.main.async { MainActor.assumeIsolated { if let self, let item { self.bind(item) } } }
++        }
++    }
++
++    /// The list, linked in the same write when a project is picked (it takes the project's icon and colour, the list's own
++    /// next colour otherwise).
++    func add() {
++        guard canAdd else { return }
++        saving = true
++        let sessions = ProjectTaskLinks.sessionStore()
++        let draft = ProjectTasks.newList(id: TodoIDs.local(), label: clean, look: project.flatMap { sessions?.projectLook($0.entry.key) } ?? ProjectLook(),
++                                         in: store.sections)
++        var made = draft
++        if project == nil { made.color = TodoLists.nextColor(store.sections).rawValue; made.icon = nil }
++        let link = project.map { TodoProjectLink(key: $0.entry.key, label: $0.entry.label) }
++        let next = ProjectTasks.linking(made.id, to: link, in: store.sections + [made])
++        Task { [weak self] in
++            guard let self else { return }
++            let saved = await store.saveSections(next)
++            saving = false
++            guard let saved, let kept = saved.last(where: { $0.name == made.name }) ?? saved.last else { PagesHaptics.error(); return }
++            PagesHaptics.success()
++            controller?.dismiss(animated: true) { [onMade] in onMade?(kept) }
++        }
++    }
++}
++
++struct NewTaskListView: View {
++    @Bindable var model: NewTaskListModel
++    @FocusState private var naming: Bool
++
++    var body: some View {
++        Form {
++            Section {
++                TextField("List Name", text: $model.name)
++                    .focused($naming)
++                    .submitLabel(.done)
++                    .textInputAutocapitalization(.words)
++                    .onSubmit { model.add() }
++                    .accessibilityIdentifier("tasks.list-new.name")
++            }
++            .hqSheetRows()
++
++            Section {
++                Menu {
++                    Button { model.project = nil } label: {
++                        if model.project == nil { Label("None", systemImage: "checkmark") } else { Text("None") }
++                    }
++                    if !model.picks.isEmpty { Divider() }
++                    ForEach(model.picks) { pick in
++                        Button { model.project = pick } label: {
++                            if model.project?.id == pick.id { Label(pick.entry.label, systemImage: "checkmark") } else { Text(pick.entry.label) }
++                        }
++                    }
++                } label: {
++                    HStack(spacing: dp(8)) {
++                        Text("Project").foregroundStyle(Color.hqLabel)
++                        Spacer(minLength: 12)
++                        Text(model.project?.entry.label ?? "None").foregroundStyle(Color.hqLabel2).lineLimit(1)
++                        Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption2, weight: .semibold)).foregroundStyle(Color.hqLabel3)
++                    }
++                    .contentShape(Rectangle())
++                }
++                .accessibilityIdentifier("tasks.list-new.project")
++            } header: { HQSectionLabel { Text("Project") } } footer: { HQSectionFooter {
++                if let holder = model.project?.holder {
++                    Text("“\(holder.name)” is on \(model.project?.entry.label ?? "it"). The link moves to this list.")
++                } else {
++                    Text("A list on a project shows its open tasks on the project’s page.")
++                }
++            } }
++            .hqSheetRows()
++        }
++        .settingsList()
++        .onAppear { naming = model.name.isEmpty }
++    }
++}
++
++enum NewTaskListSheet {
++    /// The sheet, or nil when there is no project to pick (the caller asks for a name alone then).
++    static func make(store: TasksStore, onMade: @escaping (TodoUserSection) -> Void) -> UIViewController? {
++        guard ProjectTaskLinks.ready() != nil else { return nil }
++        let picks = ProjectTaskLinks.picks(for: store)
++        guard !picks.isEmpty else { return nil }
++        let model = NewTaskListModel(store: store, picks: picks)
++        model.onMade = onMade
++        let host = UIHostingController(rootView: HQScaledRoot(NewTaskListView(model: model)))
++        model.controller = host
++        host.title = "New List"
++        let add = UIBarButtonItem(title: "Add", primaryAction: UIAction { [weak model] _ in model?.add() })
++        add.style = .prominent
++        add.accessibilityIdentifier = "tasks.list-new.add"
++        host.navigationItem.rightBarButtonItem = add
++        model.bind(add)
++        return ChatSheet.wrap(host, title: "New List", detents: [.medium(), .large()])
++    }
++}
+diff --git a/App/Pages/Tasks/TaskListViews.swift b/App/Pages/Tasks/TaskListViews.swift
+index 1681ce5..8f549f3 100644
+--- a/App/Pages/Tasks/TaskListViews.swift
++++ b/App/Pages/Tasks/TaskListViews.swift
+@@ -303,7 +303,9 @@ final class TaskListEditModel {
+         let next = draft
+         Task {
+             guard store.sections.first(where: { $0.id == id }) != next else { return }
+-            if await !store.saveSection(next) {
++            // [tasks-projects] A project sits on one list: the list that held it lets go here as it does on the gateway.
++            let all = ProjectTasks.linking(next.id, to: next.project, in: store.sections.map { $0.id == next.id ? next : $0 })
++            if await store.saveSections(all) == nil {
+                 PagesHaptics.error()
+                 if draft == next, let kept = store.sections.first(where: { $0.id == id }) { draft = kept; name = kept.name }
+             }
+@@ -346,6 +348,8 @@ struct TaskListEditView: View {
+             }
+             .hqSheetRows()
+ 
++            if model.store.projectLinksSupported { TaskListProjectRow(model: model).hqSheetRows() }   // [tasks-projects]
++
+             if model.store.listsSupported {
+                 Section {
+                     swatches
+diff --git a/App/Pages/Tasks/TaskPage.swift b/App/Pages/Tasks/TaskPage.swift
+index 5508c3f..4fb1e24 100644
+--- a/App/Pages/Tasks/TaskPage.swift
++++ b/App/Pages/Tasks/TaskPage.swift
+@@ -267,7 +267,10 @@ enum TaskPage {
+         } else {
+             guard let bot = TaskChatLinks.bot(for: task, bots: context.bots) else { return nil }
+             let id = task.id
+-            model = context.pages.taskChat(for: bot, sessionTitle: TaskChatLinks.sessionTitle(task), shownTitle: task.title) { stored in
++            // [tasks-projects] A task of a linked list starts in its project's folder; the page says so only if it did.
++            let folder = ProjectTaskLinks.chatFolder(for: task, store: store)
++            model = context.pages.taskChat(for: bot, sessionTitle: TaskChatLinks.sessionTitle(task), shownTitle: task.title, folder: folder) { stored in
++                ProjectTaskLinks.rememberFolder(folder, task: id, account: account)
+                 let made = TodoChat(profile: bot.id, sessionId: stored)
+                 TaskChatLinks.remember(made, task: id, account: account, unsaved: true)
+                 TaskChatLinks.save(made, task: id, store: store, account: account)
+diff --git a/App/Pages/Tasks/TaskPlainView.swift b/App/Pages/Tasks/TaskPlainView.swift
+index 7a1f19b..8878910 100644
+--- a/App/Pages/Tasks/TaskPlainView.swift
++++ b/App/Pages/Tasks/TaskPlainView.swift
+@@ -409,6 +409,11 @@ struct TaskPlainView: View {
+                     if let helper = task.helper {
+                         HeadImage(raw: model.head(helper), profile: helper, size: dp(18)).frame(width: dp(18), height: dp(18)).accessibilityHidden(true)
+                         Text(model.botName(helper)).foregroundStyle(Color.hqLabel).lineLimit(1)
++                        // [tasks-projects] Where its chat started: said only when it did start in a project's folder.
++                        if let folder = ProjectTaskLinks.worksIn(task, account: model.context.account) {
++                            Text("· \(folder)").foregroundStyle(Color.hqLabel2).lineLimit(1).truncationMode(.head)
++                                .accessibilityIdentifier("task.works-in")
++                        }
+                     } else {
+                         Text("You").foregroundStyle(Color.hqLabel)
+                         // [task-lists] The list's bot looks after this task without being on it: said in words, not
+diff --git a/App/Pages/Tasks/TaskRowViews.swift b/App/Pages/Tasks/TaskRowViews.swift
+index c9c2f2f..4ea5172 100644
+--- a/App/Pages/Tasks/TaskRowViews.swift
++++ b/App/Pages/Tasks/TaskRowViews.swift
+@@ -77,6 +77,8 @@ struct TodoRowModel: Hashable {
+     var goalMark = false
+     /// That goal's name, for VoiceOver ("for <goal>").
+     var goalName: String?
++    /// [tasks-projects] The pull request its chat made (a project's page draws it as a small mark before the date).
++    var prState: SessionPRStatus.State?
+ }
+ 
+ extension TodoRowModel {
+@@ -201,6 +203,7 @@ struct TodoRowView: View {
+                     // goal's mark in that place instead. Neither at the largest sizes (the spoken words stay).
+                     if !large {
+                         if row.goalMark { goalMark(font: .footnote) } else if let icon = row.listIcon { listMark(icon, font: .footnote) }
++                        if let pr = row.prState { prMark(pr) }   // [tasks-projects]
+                     }
+                     if let profile = faceAtEnd { lineFace(profile) }
+                     if let when = row.words.when {
+@@ -269,6 +272,7 @@ struct TodoRowView: View {
+         if !row.words.spoken.isEmpty { parts.append(row.words.spoken) }
+         if let list = row.listName { parts.append("in \(list)") }
+         if let goal = row.goalName { parts.append("for \(goal)") }
++        if let pr = row.prState { parts.append("pull request \(pr.rawValue)") }   // [tasks-projects]
+         return parts.joined(separator: ", ")
+     }
+ 
+@@ -319,6 +323,17 @@ struct TodoRowView: View {
+             #endif
+     }
+ 
++    /// [tasks-projects] The pull request the task's chat made, in its state's colour, as a chat's row draws it.
++    private func prMark(_ state: SessionPRStatus.State) -> some View {
++        Image(uiImage: SessionPRGlyph.image(state)).renderingMode(.template)
++            .resizable().scaledToFit()
++            .frame(width: HQFont.scaled(12), height: HQFont.scaled(12))
++            .foregroundStyle(Color(uiColor: SessionPRGlyph.color(state)))
++            .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + HQFont.preferred(.footnote).xHeight / 2 }
++            .accessibilityHidden(true)
++            .accessibilityIdentifier("tasks.pr-mark")
++    }
++
+     /// [goals] The goal's mark, grey, centred on the words' x-height beside it, as the list's icon is.
+     private func goalMark(font: UIFont.TextStyle) -> some View {
+         Image(systemName: "smallcircle.filled.circle")
+diff --git a/App/Pages/Tasks/TasksViewController.swift b/App/Pages/Tasks/TasksViewController.swift
+index 3b90d2f..ab3b0d8 100644
+--- a/App/Pages/Tasks/TasksViewController.swift
++++ b/App/Pages/Tasks/TasksViewController.swift
+@@ -1839,8 +1839,8 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
+             return TasksOverviewListModel(
+                 id: list.id,
+                 name: list.name,
+-                icon: list.icon ?? TodoListIcons.fallback,
+-                color: TodoLists.color(list),
++                icon: ProjectTaskLinks.look(of: list).icon ?? list.icon ?? TodoListIcons.fallback,      // [tasks-projects] a linked list wears its project's look
++                color: ProjectTaskLinks.look(of: list).color ?? TodoLists.color(list),
+                 subtitle: sub,
+                 count: count(.list(list.id)),
+                 index: idx,
+@@ -2206,6 +2206,9 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
+         var out: [UIMenuElement] = []
+         if !filters.isEmpty { out.append(UIMenu(options: .displayInline, children: filters)) }
+         out.append(UIMenu(options: .displayInline, children: organize))
++        if let open = ProjectTaskLinks.openProjectAction(store: store, listID: currentList) {   // [tasks-projects]
++            out.append(UIMenu(options: .displayInline, children: [open]))
++        }
+         if let listID = currentList, !store.readOnlyGateway && store.sectionsSupported {
+             out.append(UIMenu(options: .displayInline, children: [
+                 UIAction(title: "Edit List…", image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in
+@@ -2847,6 +2850,18 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
+     /// Asks for a name, makes the list, moves `ids` into it (Move To › New List…) and shows it.
+     private func promptNewList(moving ids: [String], after: (() -> Void)? = nil) {
+         guard !store.readOnlyGateway else { notices.show(JobsStore.readOnlyNotice); return }
++        // [tasks-projects] Owner 2026-12-13: "New List: Name + Project". With project links and a project to pick: a sheet.
++        if let sheet = NewTaskListSheet.make(store: store, onMade: { [weak self] made in
++            guard let self else { return }
++            Task {
++                if !ids.isEmpty { await self.store.move(ids, to: made.id) }
++                after?()
++                self.show(.list(made.id))
++            }
++        }) {
++            present(sheet, animated: true)
++            return
++        }
+         askName(title: "New List", message: "Group your tasks your way, like Home, Work or Errands.", name: "", action: "Add") { [weak self] name in
+             guard let self else { return }
+             Task {
+@@ -3567,55 +3582,59 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
+         guard let id = taskID(at: path), let task = store.task(id) else { return nil }
+         let stale = isStale(path)
+         return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil) { [weak self] _ in
+-            guard let self else { return nil }
+-            let keep = UIAction(title: "Keep", image: UIImage(systemName: "pin")) { [weak self] _ in self?.keep(id) }
+-            // [goals] Add to Goal, beside Move To (docs/goals.md "A task in a goal").
+-            let goalRow: [UIMenuElement] = GoalChoices.menu(for: id, store: self.store) { [weak self] goal in self?.openGoal(goal) }.map { [$0] } ?? []
+-            let schedule = UIMenu(title: "Schedule",
+-                                  image: UIImage(systemName: "calendar"), children: self.scheduleChoices(for: [id]))
+-            schedule.accessibilityValue = task.due.flatMap { _ in TodoWords.dueTile(task, now: Date()) }
+-            var triage: [UIMenuElement] = [schedule]
+-            if self.store.fieldsSupported {
+-                let priority = UIMenu(title: "Priority",
+-                                      image: UIImage(systemName: "flag"), children: self.priorityChoices(for: [id]))
+-                priority.accessibilityValue = task.priority > 0 ? TodoViews.priorityWord(task.priority) : nil
+-                triage.append(priority)
+-            }
+-            let assignItems = self.assignChoices(for: task)
+-            if !assignItems.isEmpty {
+-                let assign = UIMenu(title: "Assign",
+-                                    image: UIImage(systemName: "person.2"), children: assignItems)
+-                assign.accessibilityValue = TodoViews.who(task, botName: self.botName)
+-                triage.append(assign)
+-            }
+-            let moveTo = UIMenu(title: "Move To",
+-                                image: UIImage(systemName: "folder"), children: self.moveChoices(for: [id]))
+-            moveTo.accessibilityValue = self.listName(task.section)
+-            triage.append(moveTo)
+-            triage += goalRow
+-            return UIMenu(children: [
+-                UIMenu(options: .displayInline, children: (stale ? [keep] : []) + [
+-                    UIAction(title: "Open Task", image: UIImage(systemName: "arrow.up.forward.square")) { [weak self] _ in self?.openTask(id) },
+-                    UIAction(title: task.isDone ? "Mark Not Done" : "Mark Done",
+-                             image: UIImage(systemName: task.isDone ? "circle" : "checkmark.circle")) { [weak self] _ in self?.toggleDone(id) },
+-                ]),
+-                UIMenu(options: .displayInline, children: triage),
+-                UIMenu(options: .displayInline, children: [
+-                    UIAction(title: "Duplicate", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
+-                        self?.duplicateTask(id)
+-                    },
+-                    UIAction(title: "Select", image: UIImage(systemName: "checkmark.circle.badge.plus")) { [weak self] _ in
+-                        guard let self else { return }
+-                        self.setSelecting(true)
+-                        self.togglePicked(id)
+-                    },
+-                ]),
+-                UIAction(title: "Delete…", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
++            self?.taskMenu(id, task: task, stale: stale)
++        }
++    }
++
++    /// A task row's menu (long press, right click) and its swipe's More: one set of actions.
++    private func taskMenu(_ id: String, task: TodoTask, stale: Bool) -> UIMenu {
++        let keep = UIAction(title: "Keep", image: UIImage(systemName: "pin")) { [weak self] _ in self?.keep(id) }
++        // [goals] Add to Goal, beside Move To (docs/goals.md "A task in a goal").
++        let goalRow: [UIMenuElement] = GoalChoices.menu(for: id, store: self.store) { [weak self] goal in self?.openGoal(goal) }.map { [$0] } ?? []
++        let schedule = UIMenu(title: "Schedule",
++                              image: UIImage(systemName: "calendar"), children: self.scheduleChoices(for: [id]))
++        schedule.accessibilityValue = task.due.flatMap { _ in TodoWords.dueTile(task, now: Date()) }
++        var triage: [UIMenuElement] = [schedule]
++        if self.store.fieldsSupported {
++            let priority = UIMenu(title: "Priority",
++                                  image: UIImage(systemName: "flag"), children: self.priorityChoices(for: [id]))
++            priority.accessibilityValue = task.priority > 0 ? TodoViews.priorityWord(task.priority) : nil
++            triage.append(priority)
++        }
++        let assignItems = self.assignChoices(for: task)
++        if !assignItems.isEmpty {
++            let assign = UIMenu(title: "Assign",
++                                image: UIImage(systemName: "person.2"), children: assignItems)
++            assign.accessibilityValue = TodoViews.who(task, botName: self.botName)
++            triage.append(assign)
++        }
++        let moveTo = UIMenu(title: "Move To",
++                            image: UIImage(systemName: "folder"), children: self.moveChoices(for: [id]))
++        moveTo.accessibilityValue = self.listName(task.section)
++        triage.append(moveTo)
++        triage += goalRow
++        return UIMenu(children: [
++            UIMenu(options: .displayInline, children: (stale ? [keep] : []) + workOnItChoice(id, task: task) + [
++                UIAction(title: "Open Task", image: UIImage(systemName: "arrow.up.forward.square")) { [weak self] _ in self?.openTask(id) },
++                UIAction(title: task.isDone ? "Mark Not Done" : "Mark Done",
++                         image: UIImage(systemName: task.isDone ? "circle" : "checkmark.circle")) { [weak self] _ in self?.toggleDone(id) },
++            ]),
++            UIMenu(options: .displayInline, children: triage),
++            UIMenu(options: .displayInline, children: [
++                UIAction(title: "Duplicate", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
++                    self?.duplicateTask(id)
++                },
++                UIAction(title: "Select", image: UIImage(systemName: "checkmark.circle.badge.plus")) { [weak self] _ in
+                     guard let self else { return }
+-                    self.confirmDelete(id, source: self.dataSource.indexPath(for: .task(id)).flatMap { self.collectionView.cellForItem(at: $0) })
++                    self.setSelecting(true)
++                    self.togglePicked(id)
+                 },
+-            ])
+-        }
++            ]),
++            UIAction(title: "Delete…", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
++                guard let self else { return }
++                self.confirmDelete(id, source: self.dataSource.indexPath(for: .task(id)).flatMap { self.collectionView.cellForItem(at: $0) })
++            },
++        ])
+     }
+ 
+     /// "Delete “…”?" first, as Jobs and Kanban ask (a delete can't be undone: the task goes for you and your bots).
+@@ -3639,17 +3658,19 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
+         present(sheet, animated: true)
+     }
+ 
++    // [tasks-projects] Owner 2026-12-13: "swipes like the chat rows". Right: Work on It (a full swipe does it). Left: Done
++    // (a full swipe does it, with Undo), Delete (asks first), More (the row's menu): the project page's rows swipe the same.
+     private func leadingSwipe(_ path: IndexPath) -> UISwipeActionsConfiguration? {
+         guard !selecting else { return nil }
+         if let id = ideaID(at: path) { return ideaSwipe(id, leading: true) }
+-        guard let id = taskID(at: path), let task = store.task(id) else { return nil }
+-        let done = UIContextualAction(style: .normal, title: task.isDone ? "Not Done" : "Done") { [weak self] _, _, finish in
+-            self?.toggleDone(id)
++        guard let id = taskID(at: path), let task = store.task(id), !task.isDone, !store.readOnlyGateway else { return nil }
++        let work = UIContextualAction(style: .normal, title: "Work on It") { [weak self] _, _, finish in
+             finish(true)
++            self?.workOnIt(id)
+         }
+-        done.image = UIImage(systemName: task.isDone ? "arrow.uturn.backward" : "checkmark")
+-        done.backgroundColor = task.isDone ? HQPalette.tint : .systemGreen
+-        let config = UISwipeActionsConfiguration(actions: [done])
++        work.image = UIImage(systemName: "bolt.fill")
++        work.backgroundColor = HQPalette.tint
++        let config = UISwipeActionsConfiguration(actions: [work])
+         config.performsFirstActionWithFullSwipe = true
+         return config
+     }
+@@ -3657,39 +3678,79 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
+     private func trailingSwipe(_ path: IndexPath) -> UISwipeActionsConfiguration? {
+         guard !selecting else { return nil }
+         if let id = ideaID(at: path) { return ideaSwipe(id, leading: false) }
+-        guard let id = taskID(at: path) else { return nil }
+-        let delete = UIContextualAction(style: .destructive, title: "Delete") { [weak self] _, view, finish in
++        guard let id = taskID(at: path), let task = store.task(id) else { return nil }
++        let done = UIContextualAction(style: .normal, title: task.isDone ? "Not Done" : "Done") { [weak self] _, _, finish in
++            self?.toggleDone(id)
++            finish(true)
++        }
++        done.image = UIImage(systemName: task.isDone ? "arrow.uturn.backward" : "checkmark")
++        done.backgroundColor = task.isDone ? HQPalette.tint : .systemGreen
++        let delete = UIContextualAction(style: .normal, title: "Delete") { [weak self] _, view, finish in
+             guard let self else { finish(false); return }
+-            // A full swipe asks first; it never deletes by itself.
++            // A delete asks first; it never happens by itself.
+             self.confirmDelete(id, source: self.collectionView.cellForItem(at: path) ?? view)
+-            finish(false)
++            finish(true)
+         }
+         delete.image = UIImage(systemName: "trash.fill")
+-        var actions = [delete]
+-        if let task = store.task(id), !task.isDone {
+-            let schedule = UIContextualAction(style: .normal, title: "Schedule") { [weak self] _, view, finish in
+-                guard let self else { finish(false); return }
+-                self.showScheduleSheet(for: id, source: self.collectionView.cellForItem(at: path) ?? view)
+-                finish(true)
+-            }
+-            schedule.image = UIImage(systemName: "calendar")
+-            schedule.backgroundColor = HQPalette.tint
+-            actions.append(schedule)
+-        }
+-        if isStale(path) {
+-            // "Still Need These?": Keep beside Delete (a full swipe still deletes, as on every row).
+-            let keep = UIContextualAction(style: .normal, title: "Keep") { [weak self] _, _, finish in
+-                self?.keep(id)
+-                finish(true)
+-            }
+-            keep.image = UIImage(systemName: "pin.fill")
+-            keep.backgroundColor = HQPalette.tint
+-            actions.append(keep)
++        delete.backgroundColor = .systemRed
++        let more = UIContextualAction(style: .normal, title: "More") { [weak self] _, _, finish in
++            finish(true)
++            RowMoreMenu.afterSwipe { self?.openMore(id, at: path) }
+         }
+-        let config = UISwipeActionsConfiguration(actions: actions)
++        more.image = UIImage(systemName: "ellipsis.circle.fill")
++        more.backgroundColor = .systemGray
++        let config = UISwipeActionsConfiguration(actions: [done, delete, more])
+         config.performsFirstActionWithFullSwipe = true
+         return config
+     }
++
++    /// More, from the swipe: the row's menu hangs off the row, as chat rows' does.
++    private func openMore(_ id: String, at path: IndexPath) {
++        guard let task = store.task(id) else { return }
++        let menu = taskMenu(id, task: task, stale: isStale(path))
++        let row = dataSource.indexPath(for: .task(id)).flatMap { collectionView.cellForItem(at: $0) }
++        _ = RowMoreMenu.open(menu, from: row)
++    }
++
++    /// The task's bot, else its list's, else ask; the task goes to that bot, which is asked to start (the Task Page's Assign ›
++    /// By Itself), and its chat opens.
++    private func workOnIt(_ id: String) {
++        guard !store.readOnlyGateway, let task = store.task(id) else { return }
++        PagesHaptics.selection()
++        let ids = context.bots.map(\.id)
++        let list = store.sections.first { $0.id == task.section }
++        switch ProjectTasks.workBot(task: task, list: list, projectBot: nil, bots: ids) {
++        case .bot(let bot): give(id, to: bot)
++        case .ask:
++            let sheet = UIAlertController(title: "Work on It With…", message: nil, preferredStyle: .actionSheet)
++            for bot in PagesNames.scopeChoices(context.bots) {
++                sheet.addAction(UIAlertAction(title: bot.name, style: .default) { [weak self] _ in self?.give(id, to: bot.id) })
++            }
++            sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
++            if let popover = sheet.popoverPresentationController {
++                popover.sourceView = view
++                popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
++            }
++            present(sheet, animated: true)
++        }
++    }
++
++    private func give(_ id: String, to bot: String) {
++        guard let task = store.task(id) else { return }
++        guard ProjectTasks.needsAssign(task, to: bot) else { openTask(id); return }
++        let link = TaskChatLinks.link(task, account: context.account)
++        let asks = task.helper != bot && (link == nil || link?.profile != bot)
++        let model = TodoSheetModel(taskID: id, store: store, context: context)
++        if asks { model.onAssigned = { [weak self] words in self?.openTask(id, asking: words) } }
++        model.assign(task.whoKind == .together ? .together : .bot, bot: bot)
++        if !asks { openTask(id) }
++    }
++
++    /// Work on It, first in the row's menu (an open task, on a gateway that takes writes).
++    private func workOnItChoice(_ id: String, task: TodoTask) -> [UIMenuElement] {
++        guard !task.isDone, !store.readOnlyGateway else { return [] }
++        return [UIAction(title: "Work on It", image: UIImage(systemName: "bolt")) { [weak self] _ in self?.workOnIt(id) }]
++    }
+ }
+ 
+ #if targetEnvironment(macCatalyst)
+diff --git a/App/Sessions/ProjectSettingsPage.swift b/App/Sessions/ProjectSettingsPage.swift
+index 8c53bdd..c81e16a 100644
+--- a/App/Sessions/ProjectSettingsPage.swift
++++ b/App/Sessions/ProjectSettingsPage.swift
+@@ -61,6 +61,7 @@ struct ProjectSettingsPage: View {
+         return List { Group {
+             if !isHome { look }
+             chats
++            if !isHome { ProjectTaskListSection(project: project, projectName: projectName, onChange: onChange) }   // [tasks-projects]
+             if !isHome { codingSection }
+             notifications
+             if !isHome { newChats }
+diff --git a/App/Sessions/ProjectTaskFolders.swift b/App/Sessions/ProjectTaskFolders.swift
+new file mode 100644
+index 0000000..d23bb31
+--- /dev/null
++++ b/App/Sessions/ProjectTaskFolders.swift
+@@ -0,0 +1,36 @@
++// [tasks-projects] Owner 2026-12-12: "one home per project". Task chats of a linked list start in the project's root
++// folder (still hidden: no list, count or sidebar shows them, and the project's mute doesn't reach them: it names the
++// chats a list shows). The folder a task's chat started in is kept on this device, so the Task Page says "works in
++// <folder>" only for a chat that did; older task chats, and ones made on another device, say nothing.
++
++import Foundation
++
++@MainActor
++extension ProjectTaskLinks {
++    private static func foldersKey(_ account: GatewayAccount) -> String { "tasks.chatFolders.\(account.id)" }
++
++    /// Where a new chat for `task` starts: the project's folder when its list is linked to a project that is still there.
++    static func chatFolder(for task: TodoTask, store: TasksStore) -> String? {
++        guard store.projectLinksSupported else { return nil }
++        return ProjectTasks.chatFolder(for: task, in: store.sections, among: entries(), pathsByKey: pathsByKey())
++    }
++
++    /// The chat the gateway just made for `task` started in `folder` (nothing is kept for a folderless one).
++    static func rememberFolder(_ folder: String?, task: String, account: GatewayAccount) {
++        guard let folder, !folder.isEmpty else { return }
++        var all = UserDefaults.standard.dictionary(forKey: foldersKey(account)) as? [String: String] ?? [:]
++        all[task] = folder
++        UserDefaults.standard.set(all, forKey: foldersKey(account))
++    }
++
++    /// The folder the task's chat started in, if this device made it there.
++    static func startedIn(task: String, account: GatewayAccount) -> String? {
++        (UserDefaults.standard.dictionary(forKey: foldersKey(account)) as? [String: String])?[task]
++    }
++
++    /// The Task Page's "works in ~/Projects/demo": only for a chat that started in a folder.
++    static func worksIn(_ task: TodoTask, account: GatewayAccount) -> String? {
++        ProjectTasks.worksInWords(startedIn: startedIn(task: task.id, account: account),
++                                  hasChat: TaskChatLinks.link(task, account: account) != nil)
++    }
++}
+diff --git a/App/Sessions/ProjectTaskListLink.swift b/App/Sessions/ProjectTaskListLink.swift
+new file mode 100644
+index 0000000..085f0d0
+--- /dev/null
++++ b/App/Sessions/ProjectTaskListLink.swift
+@@ -0,0 +1,341 @@
++// [tasks-projects] Owner 2026-12-12: "one home per project". Linking a task list to a project, by hand, in two places
++// that say the same words: Project Settings › Task List and the list's Edit › Project. Plus the question a project's own
++// page asks ("Show your HQ list here?"), the full match sheet behind its "Link Other Projects…", the list tile wearing the
++// project's look, and a list's way back to its project.
++// A project has one list and a list one project: the add-on clears the previous holder in the same write, and
++// `ProjectTasks.linking` does it here at once. Nothing here shows without the add-on's `project_links`.
++
++import SwiftUI
++import UIKit
++
++@MainActor
++enum ProjectTaskLinks {
++    /// Tasks on, and an add-on that keeps a list's project: nil shows no link control at all.
++    static func ready() -> (store: TasksStore, context: MorePages.Context)? {
++        guard let context = MorePages.context, !TasksHub.isOff(context.account) else { return nil }
++        let store = TasksHub.store(context)
++        store.prepare()
++        guard store.projectLinksSupported, store.listsSupported, !store.needsAddOn else { return nil }
++        return (store, context)
++    }
++
++    static func sessionStore() -> SessionStore? { (MorePages.context?.services as? SessionsServices)?.sessionStore }
++
++    /// The projects a list can be linked to (Home has no folder, so none).
++    static func entries() -> [SessionProjectEntry] {
++        (sessionStore()?.projectEntries(order: [], bot: nil) ?? []).filter { !$0.isFolder && $0.key != SessionProjects.homeKey }
++    }
++
++    /// The keys of archived projects: never offered in a picker or a match.
++    static func archivedKeys() -> Set<String> { Set(sessionStore()?.archivedProjects ?? []) }
++
++    /// What a picker lists: projects with no list first, none archived; `listID`'s own project counts as free for it.
++    static func picks(for store: TasksStore, listID: String? = nil) -> [ProjectPick] {
++        ProjectTasks.picks(entries: entries(), lists: store.sections, archived: archivedKeys(), excludingList: listID)
++    }
++
++    static func paths(_ key: String) -> [String] {
++        guard let store = sessionStore() else { return [] }
++        for (profile, projects) in store.displayProjectsByProfile {
++            for project in projects where SessionProjects.key(project, profile: profile) == key { return project.paths }
++        }
++        return []
++    }
++
++    static func pathsByKey() -> [String: [String]] {
++        guard let store = sessionStore() else { return [:] }
++        var out: [String: [String]] = [:]
++        for (profile, projects) in store.displayProjectsByProfile {
++            for project in projects { out[SessionProjects.key(project, profile: profile)] = project.paths }
++        }
++        return out
++    }
++
++    /// The project a list is linked to, if it is still there.
++    static func project(of list: TodoUserSection) -> SessionProjectEntry? {
++        ProjectTasks.project(of: list, among: entries(), pathsByKey: pathsByKey())
++    }
++
++    /// A linked list's tile wears its project's icon and colour; an unlinked list, or a link with no project, wears its own.
++    static func look(of list: TodoUserSection) -> (icon: String?, color: TodoListColor?) {
++        guard list.project != nil, let store = sessionStore(), let entry = project(of: list) else { return (nil, nil) }
++        let look = ProjectTasks.listLook(of: store.projectLook(entry.key))
++        return (look.icon, look.color)
++    }
++
++    /// Saves the lists with `listID` on `project` (nil: on none); the add-on's answer says what was kept.
++    @discardableResult
++    static func link(_ listID: String, to project: TodoProjectLink?, in store: TasksStore) async -> Bool {
++        let next = ProjectTasks.linking(listID, to: project, in: store.sections)
++        guard next != store.sections else { return true }
++        let saved = await store.saveSections(next) != nil
++        if !saved { PagesHaptics.error() }
++        return saved
++    }
++
++    /// A list's ⋯ › Open Project: the project page its link points at.
++    static func openProjectAction(store: TasksStore, listID: String?) -> UIAction? {
++        guard store.projectLinksSupported, let listID, let list = store.sections.first(where: { $0.id == listID }),
++              list.project != nil, let entry = project(of: list) else { return nil }
++        return UIAction(title: "Open Project", image: UIImage(systemName: "folder")) { _ in openProject(entry.key) }
++    }
++
++    static func openProject(_ key: String) {
++        guard let root = MainTabController.current, let tab = root.placedTab(tagged: HQTab.sessions.rawValue) else { return }
++        #if targetEnvironment(macCatalyst)
++        if let split = root.split { split.switchPlace(to: tab) { root.show(tab) } } else { root.show(tab) }
++        #else
++        root.show(tab)
++        #endif
++        (tab as? UINavigationController)?.popToRootViewController(animated: false)
++        root.sessionsViewController.openProjectFromSidebar(key)
++    }
++
++    // MARK: The page's own question
++
++    private static func notNowKey(_ account: GatewayAccount) -> String { "tasks.projectPrompt.notNow.\(account.id)" }
++
++    /// Projects whose page has been told Not Now (per gateway, per project).
++    static func notNow(_ account: GatewayAccount) -> Set<String> {
++        Set(UserDefaults.standard.stringArray(forKey: notNowKey(account)) ?? [])
++    }
++
++    static func setNotNow(_ key: String, account: GatewayAccount) {
++        UserDefaults.standard.set(Array(notNow(account).union([ProjectTasks.normal(key)])), forKey: notNowKey(account))
++    }
++
++    /// "Show your HQ list here?" for the project on show, once the list and the project carry the same name.
++    static func prompt(forProject key: String, store: TasksStore, context: MorePages.Context) -> ProjectLinkPrompt? {
++        guard context.canWrite, store.hasList, key != SessionProjects.homeKey else { return nil }
++        let pickable = Set(picks(for: store).map(\.entry.key))
++        return ProjectTasks.prompt(forProject: key, paths: paths(key), lists: store.sections,
++                                   projects: entries().filter { pickable.contains($0.key) }, tasks: store.tasks,
++                                   dismissed: notNow(context.account))
++    }
++
++    /// The one list answer: [Link] on this project.
++    static func linkPrompted(_ prompt: ProjectLinkPrompt, key: String, label: String, store: TasksStore) async {
++        PagesHaptics.selection()
++        await link(prompt.list.id, to: TodoProjectLink(key: key, label: label), in: store)
++    }
++
++    /// "Link Other Projects…": every list whose name is a project's, each one a tick. Never shown by itself.
++    static func presentMatches(from host: UIViewController) {
++        guard host.presentedViewController == nil, host.view.window != nil, let ready = ready(), ready.context.canWrite, ready.store.hasList else { return }
++        let pickable = Set(picks(for: ready.store).map(\.entry.key))
++        let matches = ProjectTasks.nameMatches(lists: ready.store.sections, projects: entries().filter { pickable.contains($0.key) },
++                                               tasks: ready.store.tasks)
++        guard !matches.isEmpty else { return }
++        let store = ready.store
++        var sheet: UIViewController?
++        let view = ProjectListMatchSheet(matches: matches) { picked in
++            sheet?.dismiss(animated: true)
++            guard !picked.isEmpty else { return }
++            Task {
++                var next = store.sections
++                for match in picked {
++                    next = ProjectTasks.linking(match.list.id, to: TodoProjectLink(key: match.project.key, label: match.project.label), in: next)
++                }
++                if await store.saveSections(next) == nil { PagesHaptics.error() }
++            }
++        }
++        let controller = UIHostingController(rootView: HQScaledRoot(view))
++        let nav = ChatSheet.wrap(controller, title: "Task Lists", detents: [.medium(), .large()])
++        sheet = nav
++        host.present(nav, animated: true)
++    }
++}
++
++// MARK: - Match sheet
++
++struct ProjectListMatchSheet: View {
++    let matches: [ProjectListMatch]
++    var done: ([ProjectListMatch]) -> Void
++    @State private var picked: Set<String>
++
++    init(matches: [ProjectListMatch], done: @escaping ([ProjectListMatch]) -> Void) {
++        self.matches = matches
++        self.done = done
++        _picked = State(initialValue: Set(matches.map(\.id)))
++    }
++
++    var body: some View {
++        List {
++            Section {
++                ForEach(matches) { match in
++                    Button {
++                        Haptics.play(.selection)
++                        if picked.contains(match.id) { picked.remove(match.id) } else { picked.insert(match.id) }
++                    } label: {
++                        HStack(spacing: dp(10)) {
++                            Image(systemName: picked.contains(match.id) ? "checkmark.circle.fill" : "circle")
++                                .foregroundStyle(picked.contains(match.id) ? Color.hqTint : Color.hqLabel3)
++                                .accessibilityHidden(true)
++                            VStack(alignment: .leading, spacing: 2) {
++                                Text("\(match.list.name) → \(match.project.label)").foregroundStyle(Color.hqLabel)
++                                Text(match.openCount == 1 ? "1 open task" : "\(match.openCount) open tasks")
++                                    .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
++                            }
++                            Spacer(minLength: 0)
++                        }
++                    }
++                    .accessibilityAddTraits(picked.contains(match.id) ? .isSelected : [])
++                    .accessibilityIdentifier("tasks.projectMatch.\(match.list.name)")
++                }
++            } header: { HQSectionLabel { Text("Show these lists on their projects?") } } footer: { HQSectionFooter {
++                Text("Each list’s open tasks show on its project’s page. You can change this in Project Settings or Edit List.")
++            } }
++            Section {
++                Button("Show on Projects") { done(matches.filter { picked.contains($0.id) }) }
++                    .disabled(picked.isEmpty)
++                    .accessibilityIdentifier("tasks.projectMatch.show")
++                Button("Cancel") { done([]) }
++                    .foregroundStyle(Color.hqLabel2)
++                    .accessibilityIdentifier("tasks.projectMatch.cancel")
++            }
++        }
++        .settingsList()
++    }
++}
++
++// MARK: - Project Settings › Task List
++
++struct ProjectTaskListSection: View {
++    let project: String
++    let projectName: String
++    var onChange: () -> Void = {}
++    @State private var move: Move?
++
++    struct Move: Identifiable {
++        var list: TodoUserSection
++        var on: String
++        var id: String { list.id }
++    }
++
++    var body: some View {
++        if let ready = ProjectTaskLinks.ready(), ready.context.canWrite, project != SessionProjects.homeKey {
++            let store = ready.store
++            let current = ProjectTasks.list(forProject: project, paths: ProjectTaskLinks.paths(project), in: store.sections)
++            Section {
++                Menu {
++                    ForEach(store.sections) { list in
++                        Button { pick(list, store: store) } label: {
++                            if current?.id == list.id { Label(list.name, systemImage: "checkmark") } else { Text(list.name) }
++                        }
++                    }
++                    Divider()
++                    Button { Task { await newList(store: store) } } label: { Label("New List", systemImage: "plus") }
++                    Button { Task { await clear(current, store: store) } } label: {
++                        if current == nil { Label("None", systemImage: "checkmark") } else { Text("None") }
++                    }
++                } label: {
++                    HStack(spacing: dp(8)) {
++                        Text("Task List").foregroundStyle(Color.hqLabel)
++                        Spacer(minLength: 12)
++                        Text(current?.name ?? "None").foregroundStyle(Color.hqLabel2).lineLimit(1)
++                        Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption2, weight: .semibold)).foregroundStyle(Color.hqLabel3)
++                    }
++                    .contentShape(Rectangle())
++                }
++                .accessibilityIdentifier("sessions.projectSettings.taskList")
++            } header: { HQSectionLabel { Text("Tasks") } } footer: { HQSectionFooter {
++                Text("The list’s open tasks show on this project’s page, above its chats.")
++            } }
++            .alert(move.map { "\($0.list.name) is on \($0.on). Move it here?" } ?? "",
++                   isPresented: Binding(get: { move != nil }, set: { if !$0 { move = nil } }), presenting: move) { pending in
++                Button("Move") { Task { await apply(pending.list, store: store) } }
++                Button("Cancel", role: .cancel) {}
++            }
++        }
++    }
++
++    private var target: TodoProjectLink { TodoProjectLink(key: project, label: projectName) }
++
++    private func pick(_ list: TodoUserSection, store: TasksStore) {
++        Haptics.play(.selection)
++        if let other = list.project, ProjectTasks.normal(other.key) != ProjectTasks.normal(project) {
++            move = Move(list: list, on: ProjectTaskLinks.project(of: list)?.label ?? other.label)
++        } else {
++            Task { await self.apply(list, store: store) }
++        }
++    }
++
++    private func apply(_ list: TodoUserSection, store: TasksStore) async {
++        if await ProjectTaskLinks.link(list.id, to: target, in: store) { onChange() }
++    }
++
++    private func clear(_ list: TodoUserSection?, store: TasksStore) async {
++        Haptics.play(.selection)
++        guard let list else { return }
++        if await ProjectTaskLinks.link(list.id, to: nil, in: store) { onChange() }
++    }
++
++    private func newList(store: TasksStore) async {
++        Haptics.play(.selection)
++        // The list wears the project's icon and colour, as the one ＋ New Task makes does.
++        let draft = ProjectTasks.newList(id: TodoIDs.local(), label: projectName, look: ProjectTaskLinks.sessionStore()?.projectLook(project) ?? ProjectLook(),
++                                         in: store.sections)
++        let next = ProjectTasks.linking(draft.id, to: target, in: store.sections + [draft])
++        if await store.saveSections(next) != nil { onChange() } else { PagesHaptics.error() }
++    }
++}
++
++// MARK: - Edit List › Project
++
++struct TaskListProjectRow: View {
++    @Bindable var model: TaskListEditModel
++    @State private var move: (entry: SessionProjectEntry, holder: String)?
++
++    var body: some View {
++        let resolved = ProjectTasks.project(of: model.draft, among: ProjectTaskLinks.entries(), pathsByKey: ProjectTaskLinks.pathsByKey())
++        let picks = ProjectTaskLinks.picks(for: model.store, listID: model.id)
++        let lost = model.draft.project != nil && resolved == nil
++        Section {
++            Menu {
++                Button { choose(nil) } label: {
++                    if model.draft.project == nil { Label("None", systemImage: "checkmark") } else { Text("None") }
++                }
++                if !picks.isEmpty { Divider() }
++                // Projects with no list first; archived ones are never offered (the one it is on stays, ticked).
++                ForEach(picks) { pick in
++                    Button { choose(pick.entry) } label: {
++                        if resolved?.key == pick.entry.key { Label(pick.entry.label, systemImage: "checkmark") } else { Text(pick.entry.label) }
++                    }
++                }
++            } label: {
++                HStack(spacing: dp(8)) {
++                    Text("Project").foregroundStyle(Color.hqLabel)
++                    Spacer(minLength: 12)
++                    Text(resolved?.label ?? (lost ? "\(model.draft.project?.label ?? "") · Folder Not Found" : "None"))
++                        .foregroundStyle(lost ? Color.hqOrange : Color.hqLabel2).lineLimit(1)
++                    Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption2, weight: .semibold)).foregroundStyle(Color.hqLabel3)
++                }
++                .contentShape(Rectangle())
++            }
++            .accessibilityIdentifier("tasks.list-edit.project")
++        } header: { HQSectionLabel { Text("Project") } } footer: { HQSectionFooter {
++            Text(resolved == nil ? "A list on a project shows its open tasks on the project’s page."
++                                 : "Its open tasks show on the project’s page, and its tile in Tasks wears the project’s icon and colour.")
++        } }
++        .alert(move.map { "\($0.entry.label) is on \($0.holder). Move it here?" } ?? "",
++               isPresented: Binding(get: { move != nil }, set: { if !$0 { move = nil } })) {
++            Button("Move") { if let entry = move?.entry { set(entry) } }
++            Button("Cancel", role: .cancel) {}
++        }
++    }
++
++    private func choose(_ entry: SessionProjectEntry?) {
++        PagesHaptics.selection()
++        guard let entry else { model.draft.project = nil; model.save(); return }
++        if let holder = ProjectTasks.holder(of: entry.key, besides: model.id, in: model.store.sections) {
++            move = (entry, holder.name)
++        } else {
++            set(entry)
++        }
++    }
++
++    private func set(_ entry: SessionProjectEntry) {
++        model.draft.project = TodoProjectLink(key: entry.key, label: entry.label)
++        model.save()
++    }
++}
+diff --git a/App/Sessions/ProjectTasksBlock.swift b/App/Sessions/ProjectTasksBlock.swift
+new file mode 100644
+index 0000000..c336b89
+--- /dev/null
++++ b/App/Sessions/ProjectTasksBlock.swift
+@@ -0,0 +1,534 @@
++// [tasks-projects] Owner 2026-12-12: "one home per project". The Tasks block on a project's page: the open tasks of the
++// list linked to the project, above its chats. It lives in the page's own section of the diffable snapshot (so the
++// list's section numbers never shift), as a heading, up to five task rows, and a foot. The rules (which list, which
++// rows, the counts) are `ProjectTasks` in HermesKit; this file draws them and opens what is tapped.
++
++import SwiftUI
++import UIKit
++
++@MainActor
++final class ProjectTasksBlock {
++    /// What the block says for the page on show.
++    struct Block {
++        var key: String
++        var listID: String?
++        var heading: String
++        var folded: Bool
++        var rows: [TodoRowModel]
++        /// A dim line: "No open tasks", "No tasks need you".
++        var note: String?
++        /// "All Tasks, 7": the foot that pushes the list.
++        var allWords: String?
++        var failed: Bool
++        var canAdd: Bool
++        /// [tasks-projects] "Show your HQ list here?": a same-name list waits for this project (this page only).
++        var prompt: ProjectLinkPrompt?
++        var label: String = ""
++        /// A task needs you: the block stays open, and its heading has nothing to fold (a tap used to store a fold that
++        /// showed only once the question was answered).
++        var pinnedOpen = false
++    }
++
++    static let headKey = "\u{1F}tasks-head"
++    static let noteKey = "\u{1F}tasks-note"
++    static let footKey = "\u{1F}tasks-foot"
++    static let promptKey = "\u{1F}tasks-prompt"
++    static func rowKey(_ id: String) -> String { "\u{1F}task\u{1F}" + id }
++    static func isKey(_ key: String) -> Bool { key.hasPrefix("\u{1F}task") }
++    /// The heading and the dim note are not taps (the heading's own buttons are).
++    static func selectable(_ key: String) -> Bool { key != headKey && key != noteKey && key != promptKey }
++    static func taskID(rowKey key: String) -> String? {
++        let prefix = "\u{1F}task\u{1F}"
++        return key.hasPrefix(prefix) ? String(key.dropFirst(prefix.count)) : nil
++    }
++
++    weak var host: SessionsViewController?
++    private(set) var block: Block?
++    private var signs: [String: Int] = [:]
++    private var ticking = Set<String>()
++    /// [tasks-projects] Tasks this page just made, kept in the block while the page and its view stay as they are.
++    var justAdded: (key: String, view: ProjectTaskView, ids: Set<String>)?
++    /// [tasks-projects] When each task's chat was last asked for its pull request.
++    var prAsked: [String: Date] = [:]
++    nonisolated(unsafe) private var observer: NSObjectProtocol?
++    private var readFor: ObjectIdentifier?
++
++    init(host: SessionsViewController) {
++        self.host = host
++        // Tasks changed anywhere (a tick, a bot's answer, a read): the page draws again.
++        observer = NotificationCenter.default.addObserver(forName: TasksHub.listDidChange, object: nil, queue: .main) { [weak self] _ in
++            MainActor.assumeIsolated {
++                guard let host = self?.host else { return }
++                #if targetEnvironment(macCatalyst)
++                (host.tabBarController as? MainTabController)?.split?.macSidebar.sessionsProjectsChanged()   // the rail's badge
++                #endif
++                guard host.isViewLoaded, host.view.window != nil else { return }
++                host.setNeedsReload(animated: false)
++            }
++        }
++    }
++
++    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
++
++    // MARK: Data
++
++    /// The gateway's task store, once Tasks is on and the add-on keeps project links; nil shows nothing at all.
++    static func tasksStore() -> (store: TasksStore, context: MorePages.Context)? {
++        guard let context = MorePages.context, !TasksHub.isOff(context.account) else { return nil }
++        let store = TasksHub.store(context)
++        store.prepare()
++        guard !store.needsAddOn else { return nil }
++        return (store, context)
++    }
++
++    private static func paths(_ key: String, in store: SessionStore?) -> [String] {
++        guard let store else { return [] }
++        for (profile, projects) in store.displayProjectsByProfile {
++            for project in projects where SessionProjects.key(project, profile: profile) == key { return project.paths }
++        }
++        return []
++    }
++
++    private static func linkedKey(_ account: GatewayAccount) -> String { "tasks.projectLinked.\(account.id)" }
++
++    /// A project's tasks counted for its chips, pill, card and sidebar row (chats are counted elsewhere).
++    static func counts(forProject key: String, sessions: SessionStore?) -> ProjectChipCounts {
++        guard key != SessionProjects.homeKey, let (store, _) = tasksStore(), store.projectLinksSupported, store.hasList,
++              let list = ProjectTasks.list(forProject: key, paths: paths(key, in: sessions), in: store.sections) else { return .zero }
++        return ProjectTasks.counts(ProjectTasks.openTasks(in: list.id, of: store.tasks))
++    }
++
++    /// Adds the tasks to the chats' counts on the project page's header, a project's card and its pill (one place for all).
++    func withTaskCounts(_ groups: [SessionGroup], sessions: SessionStore?) -> [SessionGroup] {
++        guard Self.tasksStore()?.store.projectLinksSupported == true else { return groups }
++        return groups.map { group in
++            guard let key = group.id == SessionListPipeline.pageId ? group.pageKey : SessionListPipeline.projectKey(group.id) else { return group }
++            let tasks = Self.counts(forProject: key, sessions: sessions)
++            guard tasks != .zero else { return group }
++            var group = group
++            group.needs += tasks.needs; group.ready += tasks.ready; group.busy += tasks.busy
++            if tasks.busy > 0 { group.working = true }
++            return group
++        }
++    }
++
++    /// The pills' states from tasks, by project key.
++    static func pillStates(_ entries: [SessionProjectEntry], sessions: SessionStore?) -> [String: Set<SessionProjectState>] {
++        var out: [String: Set<SessionProjectState>] = [:]
++        for entry in entries {
++            let states = ProjectTasks.states(counts(forProject: entry.key, sessions: sessions))
++            if !states.isEmpty { out[entry.key] = states }
++        }
++        return out
++    }
++
++    /// Sidebar rows: the chats' counts plus the tasks'.
++    static func addCounts(to counts: inout [String: (total: Int, needs: Int, busy: Int, ready: Int)], keys: [String], sessions: SessionStore?) {
++        for key in keys {
++            let tasks = Self.counts(forProject: key, sessions: sessions)
++            guard tasks != .zero else { continue }
++            var entry = counts[key] ?? (0, 0, 0, 0)
++            entry.needs += tasks.needs; entry.ready += tasks.ready; entry.busy += tasks.busy
++            counts[key] = entry
++        }
++    }
++
++    // MARK: The snapshot
++
++    private func foldKey(account: GatewayAccount) -> String { "tasks.projectFolded.\(account.id)" }
++
++    private func isFolded(_ key: String, account: GatewayAccount) -> Bool {
++        (UserDefaults.standard.dictionary(forKey: foldKey(account: account))?[key] as? Bool) ?? false
++    }
++
++    private func setFolded(_ folded: Bool, _ key: String, account: GatewayAccount) {
++        var all = UserDefaults.standard.dictionary(forKey: foldKey(account: account)) ?? [:]
++        all[key] = folded ? true : nil
++        UserDefaults.standard.set(all, forKey: foldKey(account: account))
++    }
++
++    /// The items the page's section gets after its header: the heading, the rows, a note and the foot. Nothing on an old
++    /// add-on, with Tasks off, off a project page, or for Home.
++    func items(pageKey: String?, sessions: SessionStore?, chip: SessionStatusChip?) -> [String] {
++        block = nil
++        defer { signs = Dictionary(uniqueKeysWithValues: allKeys.map { ($0, sign($0)) }) }
++        guard let key = pageKey, key != SessionProjects.homeKey, let (store, context) = Self.tasksStore() else { return [] }
++        // [tasks-projects] Owner 2026-12-13: "Hidden removes the block; the Filter menu brings it back."
++        let view = sessions?.projectTaskView(key) ?? .standard
++        guard !view.hidden else { return [] }
++        if readFor != ObjectIdentifier(store) {
++            readFor = ObjectIdentifier(store)
++            Task { await store.refresh() }
++        }
++        let linkedMemory = Set(UserDefaults.standard.stringArray(forKey: Self.linkedKey(context.account)) ?? [])
++        // Failed: the list never came, and this project had one before.
++        guard store.hasList else {
++            guard store.error != nil, linkedMemory.contains(key) else { return [] }
++            block = Block(key: key, listID: nil, heading: "Tasks", folded: false, rows: [], note: nil, allWords: nil, failed: true, canAdd: false)
++            return [Self.headKey, Self.footKey]
++        }
++        guard store.projectLinksSupported else { return [] }
++        let wanted: ProjectTaskState?
++        switch chip {
++        case .needsYou: wanted = .question
++        case .new: wanted = .ready
++        case .working: wanted = .working
++        case .done: return []
++        case nil: wanted = nil
++        }
++        let list = ProjectTasks.list(forProject: key, paths: Self.paths(key, in: sessions), in: store.sections)
++        // A renamed project: its list's link follows the name (what bots see), once.
++        relabel(store: store, sessions: sessions, canWrite: context.canWrite)
++        if list != nil, !linkedMemory.contains(key) {
++            UserDefaults.standard.set(Array(linkedMemory.union([key])), forKey: Self.linkedKey(context.account))
++        }
++        let open = list.map { ProjectTasks.openTasks(in: $0.id, of: store.tasks) } ?? []
++        let now = Date()
++        if let added = justAdded, added.key != key || added.view != view { justAdded = nil }
++        let shown = ProjectTasks.rows(open, view: view, chip: wanted, now: now, keeping: justAdded?.ids ?? [])
++        // A chip narrows by state, and Who and Tag still apply: the heading counts what the rows can show.
++        var wide = view; wide.show = .allOpen
++        let narrowed = wanted == nil ? open.count : ProjectTasks.filtered(open, view: wide, now: now).filter { ProjectTaskState($0) == wanted }.count
++        let heads = Dictionary(context.bots.map { ($0.id, $0.head) }, uniquingKeysWith: { first, _ in first })
++        let name: (String?) -> String = { [bots = context.bots] in PagesNames.botName($0 ?? "default", bots: bots) }
++        let rows = shown.map { task -> TodoRowModel in
++            var row = TodoRowModel.make(task, kind: .open, now: now, botName: name, head: task.helper.flatMap { heads[$0] ?? nil },
++                                        ticking: ticking.contains(task.id))
++            row.prState = prState(of: task, projectKey: key, sessions: sessions, account: context.account)   // [tasks-projects]
++            return row
++        }
++        // [tasks-projects] Owner 2026-12-13: "All Tasks stays visible in every filter state."
++        let all = list != nil
++        let needsYou = open.contains { ProjectTaskState($0) == .question }
++        // [tasks-projects] Owner 2026-12-13: "per project, not a global sheet". The one question, on this page only.
++        let prompt = list == nil && wanted == nil ? ProjectTaskLinks.prompt(forProject: key, store: store, context: context) : nil
++        let label = ProjectTaskLinks.entries().first { $0.key == key }?.label ?? ""
++        block = Block(key: key, listID: list?.id, heading: ProjectTasks.heading(open: narrowed),
++                      folded: isFolded(key, account: context.account) && !needsYou, rows: rows,
++                      note: shown.isEmpty && prompt == nil ? (open.isEmpty ? ProjectTasks.emptyWords(chip: wanted) : ProjectTasks.emptyWords(view: view, chip: wanted)) : nil,
++                      allWords: all ? ProjectTasks.allTasksWords(open: open.count) : nil, failed: false,
++                      canAdd: context.canWrite, prompt: prompt, label: label, pinnedOpen: needsYou)
++        return allKeys
++    }
++
++    /// Every item the block has now, in order.
++    var allKeys: [String] {
++        guard let block else { return [] }
++        var keys = [Self.headKey]
++        guard !block.folded else { return keys }
++        keys += block.rows.map { Self.rowKey($0.id) }
++        if block.prompt != nil { keys.append(Self.promptKey) }
++        if block.note != nil { keys.append(Self.noteKey) }
++        if block.allWords != nil || block.failed { keys.append(Self.footKey) }
++        return keys
++    }
++
++    private func sign(_ key: String) -> Int {
++        guard let block else { return 0 }
++        var hasher = Hasher()
++        switch key {
++        case Self.headKey: hasher.combine(block.heading); hasher.combine(block.folded); hasher.combine(block.canAdd); hasher.combine(block.failed); hasher.combine(block.pinnedOpen)
++        case Self.noteKey: hasher.combine(block.note)
++        case Self.promptKey: hasher.combine(block.prompt)
++        case Self.footKey: hasher.combine(block.allWords); hasher.combine(block.failed)
++        default: if let id = Self.taskID(rowKey: key), let row = block.rows.first(where: { $0.id == id }) { hasher.combine(row) }
++        }
++        return hasher.finalize()
++    }
++
++    /// The block's items whose words changed since the last snapshot: drawn again in place.
++    func changedKeys(previous: [String: Int]) -> [String] {
++        allKeys.filter { previous[$0] != nil && previous[$0] != sign($0) }
++    }
++
++    /// The signs of the last snapshot (kept by the caller until the next).
++    var lastSigns: [String: Int] { signs }
++
++    // MARK: Cells
++
++    func registrations() -> (head: UICollectionView.CellRegistration<UICollectionViewListCell, String>,
++                             row: UICollectionView.CellRegistration<UICollectionViewListCell, String>,
++                             note: UICollectionView.CellRegistration<UICollectionViewListCell, String>,
++                             foot: UICollectionView.CellRegistration<UICollectionViewListCell, String>,
++                             prompt: UICollectionView.CellRegistration<UICollectionViewListCell, String>) {
++        func style(_ cell: UICollectionViewListCell, selectable: Bool) {
++            cell.configurationUpdateHandler = { cell, state in
++                var state = state
++                if !selectable { state.isSelected = false; state.isHighlighted = false }
++                #if targetEnvironment(macCatalyst)
++                if DeviceWord.isMac { cell.backgroundConfiguration = MacListFocus.background(cell, state); return }
++                #endif
++                if Theme.isDesktop { cell.backgroundConfiguration = DesktopLayout.rowBackground(state); return }
++                var background = UIBackgroundConfiguration.clear()
++                background.backgroundColor = state.isHighlighted || state.isSelected ? HQPalette.cellPressed : .clear
++                cell.backgroundConfiguration = background
++            }
++        }
++        let head = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, _ in
++            guard let self, let block = self.block else { return }
++            let view = ProjectTasksHeadView(heading: block.heading, folded: block.folded, foldable: !block.failed && !block.pinnedOpen, canAdd: block.canAdd,
++                                            onFold: { [weak self] in self?.toggleFold() }, onAdd: { [weak self] in self?.addTask() })
++            cell.contentConfiguration = UIHostingConfiguration { view }.hqMargins().margins(.all, 0).minSize(height: 0)
++            cell.accessibilityIdentifier = "sessions.projectTasks.head"
++            style(cell, selectable: false)
++        }
++        let row = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, key in
++            guard let self, let id = Self.taskID(rowKey: key), let model = self.block?.rows.first(where: { $0.id == id }) else { return }
++            let actions = self.actions(for: id)
++            let canWrite = MorePages.context?.canWrite == true
++            cell.contentConfiguration = UIHostingConfiguration {
++                ProjectTaskRowView(row: model, actions: actions, canWrite: canWrite)   // [tasks-projects] hover ✓ Snooze ⋯ on the Mac
++            }.hqMargins().margins(.all, 0).minSize(height: 0)
++            cell.accessibilityIdentifier = "task-row-\(model.title)"
++            style(cell, selectable: true)
++        }
++        let note = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, _ in
++            guard let self, let words = self.block?.note else { return }
++            cell.contentConfiguration = UIHostingConfiguration { ProjectTasksLineView(words: words, dim: true) }
++                .hqMargins().margins(.all, 0).minSize(height: 0)
++            cell.accessibilityIdentifier = "sessions.projectTasks.note"
++            style(cell, selectable: false)
++        }
++        let foot = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, _ in
++            guard let self, let block = self.block else { return }
++            let words = block.failed ? "Tasks didn’t load · Try Again" : block.allWords ?? ""
++            cell.contentConfiguration = UIHostingConfiguration { ProjectTasksLineView(words: words, dim: false, chevron: !block.failed) }
++                .hqMargins().margins(.all, 0).minSize(height: 0)
++            cell.accessibilityIdentifier = "sessions.projectTasks.foot"
++            style(cell, selectable: true)
++        }
++        let prompt = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, _ in
++            guard let self, let block = self.block, let ask = block.prompt else { return }
++            let view = ProjectLinkPromptView(listName: ask.list.name, openCount: ask.openCount, others: ask.others,
++                                             onLink: { [weak self] in self?.linkPrompted() }, onNotNow: { [weak self] in self?.dismissPrompt() },
++                                             onOthers: { [weak self] in self?.linkOthers() })
++            cell.contentConfiguration = UIHostingConfiguration { view }.hqMargins().margins(.all, 0).minSize(height: 0)
++            cell.accessibilityIdentifier = "sessions.projectTasks.prompt"
++            style(cell, selectable: false)
++        }
++        return (head, row, note, foot, prompt)
++    }
++
++    // MARK: Taps
++
++    /// A tap on one of the block's items. True when it was ours.
++    func select(_ key: String) -> Bool {
++        guard Self.isKey(key) else { return false }
++        if let id = Self.taskID(rowKey: key) { open(id) }
++        else if key == Self.footKey { block?.failed == true ? retry() : openList() }
++        return true
++    }
++
++    // MARK: The prompt
++
++    private func linkPrompted() {
++        guard let block, let ask = block.prompt, let (store, _) = Self.tasksStore() else { return }
++        let label = block.label.isEmpty ? ask.list.name : block.label
++        let key = block.key
++        Task { [weak self] in
++            await ProjectTaskLinks.linkPrompted(ask, key: key, label: label, store: store)
++            self?.host?.reload(animated: true)
++        }
++    }
++
++    private func dismissPrompt() {
++        guard let block, let context = MorePages.context else { return }
++        Haptics.play(.selection)
++        ProjectTaskLinks.setNotNow(block.key, account: context.account)
++        host?.reload(animated: true)
++    }
++
++    private func linkOthers() {
++        guard let host else { return }
++        Haptics.play(.selection)
++        ProjectTaskLinks.presentMatches(from: host)
++    }
++
++    /// Lists whose link carries a project's old name take the new one (asked once per list and name).
++    private var relabelled = Set<String>()
++
++    private func relabel(store: TasksStore, sessions: SessionStore?, canWrite: Bool) {
++        guard canWrite, !store.readOnlyGateway else { return }
++        let stale = ProjectTasks.relabelled(store.sections, among: ProjectTaskLinks.entries(), pathsByKey: ProjectTaskLinks.pathsByKey())
++            .filter { relabelled.insert($0.id + "\u{1F}" + $0.link.label).inserted }
++        guard !stale.isEmpty else { return }
++        Task {
++            var next = store.sections
++            for fix in stale { next = next.map { var l = $0; if l.id == fix.id { l.project = fix.link }; return l } }
++            _ = await store.saveSections(next)
++        }
++    }
++
++    private func toggleFold() {
++        guard let block, let context = MorePages.context else { return }
++        Haptics.play(.selection)
++        setFolded(!block.folded, block.key, account: context.account)
++        host?.reload(animated: true)
++    }
++
++    private func retry() {
++        guard let (store, _) = Self.tasksStore() else { return }
++        Haptics.play(.selection)
++        Task { await store.refresh(force: true) }
++    }
++
++    private func openList() {
++        guard let host, let id = block?.listID, let (store, context) = Self.tasksStore() else { return }
++        Haptics.play(.selection)
++        let page = TasksViewController(store: store, context: context, pinnedView: .list(id))
++        host.navigationController?.pushViewController(page, animated: true)
++    }
++
++    func open(_ id: String) { openTask(id, asking: nil) }
++
++    /// The circle: done at once (it leaves the block), with Undo.
++    func tick(_ id: String) {
++        guard let (store, _) = Self.tasksStore(), let task = store.task(id), !ticking.contains(id) else { return }
++        PagesHaptics.success()
++        ticking.insert(id)
++        host?.reload(animated: false)
++        HQAnnounce.say("Done: \(task.title)")
++        Task { [weak self] in
++            let saved = await store.setDone(id, true)
++            guard let self else { return }
++            self.ticking.remove(id)
++            if saved { self.offerUndo(task, store: store) } else { PagesHaptics.error() }
++            self.host?.reload(animated: true)
++        }
++    }
++
++    /// A repeating task has already rolled to its next date: no Undo for it, as in Tasks.
++    func offerUndo(_ task: TodoTask, store: TasksStore) {
++        guard task.repeatRule == nil || task.whoKind == .bot else { return }
++        UndoPill.show(label: "Marked Done", wayBack: "“\(task.title)” is back on the list", in: host) {
++            Task { if await !store.setDone(task.id, false) { PagesHaptics.error() } }
++        }
++    }
++}
++
++// MARK: - Views
++
++/// "Tasks, 7" with its fold, and ＋ for a new task in the linked list.
++struct ProjectTasksHeadView: View {
++    var heading: String
++    var folded: Bool
++    var foldable = true
++    var canAdd: Bool
++    var onFold: () -> Void
++    var onAdd: () -> Void
++
++    var body: some View {
++        HStack(spacing: dp(6)) {
++            Button(action: onFold) {
++                HStack(spacing: dp(6)) {
++                    Text(heading)
++                        .font(Font.hq(.subheadline, weight: .semibold))
++                        .foregroundStyle(Color.hqLabel)
++                        .lineLimit(1)
++                    if foldable {
++                        Image(systemName: "chevron.down")
++                            .font(Font.hq(.caption2, weight: .semibold))
++                            .foregroundStyle(Color.hqLabel3)
++                            .rotationEffect(.degrees(folded ? -90 : 0))
++                            .accessibilityHidden(true)
++                    }
++                    Spacer(minLength: 0)
++                }
++                .frame(minHeight: dp(44))
++                .contentShape(Rectangle())
++            }
++            .buttonStyle(.plain)
++            .disabled(!foldable)
++            .accessibilityAddTraits(.isHeader)
++            .accessibilityHint(foldable ? (folded ? "Shows the tasks" : "Hides the tasks") : "")
++            if canAdd {
++                Button(action: onAdd) {
++                    Image(systemName: "plus")
++                        .font(Font.hq(.subheadline, weight: .semibold))
++                        .foregroundStyle(Color.hqLabel2)
++                        .frame(width: dp(44), height: dp(44))
++                        .contentShape(Rectangle())
++                }
++                .buttonStyle(.plain)
++                .accessibilityLabel("New Task")
++            }
++        }
++        .padding(.leading, ListGutter.side)
++        .padding(.trailing, canAdd ? 0 : ListGutter.side)
++        .frame(maxWidth: .infinity, alignment: .leading)
++    }
++}
++
++/// A one-line row under the tasks: a dim note, or "All Tasks, 7 ›" / "Tasks didn’t load · Try Again".
++struct ProjectTasksLineView: View {
++    var words: String
++    var dim: Bool
++    var chevron = false
++
++    var body: some View {
++        HStack(spacing: dp(6)) {
++            Text(words)
++                .font(Font.hq(.footnote))
++                .foregroundStyle(dim ? Color.hqLabel3 : Color.hqLabel2)
++                .lineLimit(1)
++            if chevron {
++                Image(systemName: "chevron.right")
++                    .font(Font.hq(.caption2, weight: .semibold))
++                    .foregroundStyle(Color.hqLabel3)
++                    .accessibilityHidden(true)
++            }
++            Spacer(minLength: 0)
++        }
++        .padding(.vertical, dp(10))
++        .padding(.horizontal, ListGutter.side)
++        .frame(maxWidth: .infinity, alignment: .leading)
++        .accessibilityElement(children: .combine)
++        .accessibilityAddTraits(dim ? [] : .isButton)
++    }
++}
++
++/// "Show your HQ list here?" [Link] [Not Now], and "Link Other Projects…" when other projects have a list waiting too.
++struct ProjectLinkPromptView: View {
++    var listName: String
++    var openCount: Int
++    var others: Int
++    var onLink: () -> Void
++    var onNotNow: () -> Void
++    var onOthers: () -> Void
++
++    var body: some View {
++        VStack(alignment: .leading, spacing: dp(8)) {
++            VStack(alignment: .leading, spacing: dp(2)) {
++                Text("Show your HQ list here?")
++                    .font(Font.hq(.subheadline, weight: .semibold))
++                    .foregroundStyle(Color.hqLabel)
++                Text("“\(listName)” · \(openCount == 1 ? "1 open task" : "\(openCount) open tasks")")
++                    .font(Font.hq(.footnote))
++                    .foregroundStyle(Color.hqLabel2)
++                    .lineLimit(1)
++            }
++            HStack(spacing: dp(8)) {
++                Button("Link", action: onLink)
++                    .buttonStyle(.borderedProminent)
++                    .accessibilityIdentifier("sessions.projectTasks.prompt.link")
++                Button("Not Now", action: onNotNow)
++                    .buttonStyle(.bordered)
++                    .accessibilityIdentifier("sessions.projectTasks.prompt.notNow")
++                Spacer(minLength: 0)
++            }
++            .controlSize(.small)
++            if others > 0 {
++                Button(action: onOthers) {
++                    Text("Link Other Projects…")
++                        .font(Font.hq(.footnote))
++                        .foregroundStyle(Color.hqTint)
++                }
++                .buttonStyle(.plain)
++                .accessibilityIdentifier("sessions.projectTasks.prompt.others")
++            }
++        }
++        .padding(.vertical, dp(10))
++        .padding(.horizontal, ListGutter.side)
++        .frame(maxWidth: .infinity, alignment: .leading)
++    }
++}
+diff --git a/App/Sessions/ProjectTasksFilterMenu.swift b/App/Sessions/ProjectTasksFilterMenu.swift
+new file mode 100644
+index 0000000..8ca9e61
+--- /dev/null
++++ b/App/Sessions/ProjectTasksFilterMenu.swift
+@@ -0,0 +1,62 @@
++// [tasks-projects] Owner 2026-12-13: "the Tasks block gets its own Filter and Sort, in the project page's Filter menu".
++// A "Tasks" section at the top of that menu on a project that has a list: Show, Sort By, Who, Tag. Hidden takes the block
++// off the page; the same menu then offers Show Tasks. The rules and the stored choice are `ProjectTaskView`.
++
++import UIKit
++
++extension ProjectTasksBlock {
++    /// The Tasks section of the page's Filter menu, or nil where the page has no tasks (Home, a project with no list, an old add-on).
++    func filterMenu(pageKey: String?, sessions: SessionStore?, changed: @escaping () -> Void) -> UIMenuElement? {
++        guard let key = pageKey, key != SessionProjects.homeKey, let sessions, let (store, _) = Self.tasksStore(),
++              store.projectLinksSupported else { return nil }
++        let view = sessions.projectTaskView(key)
++        let list = ProjectTasks.list(forProject: key, paths: ProjectTaskLinks.paths(key), in: store.sections)
++        guard list != nil || view.hidden else { return nil }
++        func set(_ next: ProjectTaskView) {
++            Haptics.play(.selection)
++            sessions.setProjectTaskView(key, next)
++            changed()
++        }
++        if view.hidden {
++            var shown = view; shown.show = ProjectTaskView.standard.show
++            let action = UIAction(title: "Show Tasks", image: UIImage(systemName: "checklist"),
++                                  identifier: UIAction.Identifier("sessions.filter.tasks.show")) { _ in set(shown) }
++            action.accessibilityIdentifier = "sessions.filter.tasks.show"
++            return UIMenu(title: "Tasks", identifier: UIMenu.Identifier("sessions.filter.tasks"), options: .displayInline, children: [action])
++        }
++        func pick<T: Equatable>(_ title: String, _ id: String, symbol: String, current: T, options: [(String, T)],
++                                apply: @escaping (inout ProjectTaskView, T) -> Void) -> UIMenu {
++            let menu = UIMenu(title: title, image: UIImage(systemName: symbol), identifier: UIMenu.Identifier(id), options: .singleSelection,
++                              children: options.map { name, value in
++                let item = UIAction(title: name, state: value == current ? .on : .off) { _ in
++                    var next = view; apply(&next, value); set(next)
++                }
++                item.accessibilityIdentifier = id + "." + name
++                return item
++            })
++            menu.accessibilityIdentifier = id
++            return menu
++        }
++        var children: [UIMenuElement] = [
++            pick("Show Tasks", "sessions.filter.tasks.showing", symbol: "checklist", current: view.show,
++                 options: ProjectTaskShow.allCases.map { ($0.title, $0) }) { $0.show = $1 },
++            pick("Sort Tasks", "sessions.filter.tasks.sort", symbol: "arrow.up.arrow.down", current: view.sort,
++                 options: ProjectTaskSort.allCases.map { ($0.title, $0) }) { $0.sort = $1 },
++            pick("Who", "sessions.filter.tasks.who", symbol: "person.2", current: view.who,
++                 options: [("Everyone", nil)] + TodoWho.allCases.map { (ProjectTasks.whoTitle($0), $0) }) { $0.who = $1 },
++        ]
++        let open = list.map { ProjectTasks.openTasks(in: $0.id, of: store.tasks) } ?? []
++        var tags = ProjectTasks.tags(in: open)
++        if let tag = view.tag, !tags.contains(ProjectTasks.foldedTag(tag)) { tags.append(ProjectTasks.foldedTag(tag)) }
++        if !tags.isEmpty {
++            children.append(pick("Tag", "sessions.filter.tasks.tag", symbol: "tag", current: view.tag.map(ProjectTasks.foldedTag),
++                                 options: [("Any Tag", nil)] + tags.map { ("#" + $0, $0) }) { $0.tag = $1 })
++        }
++        if !view.isStandard {
++            let reset = UIAction(title: "Reset Tasks View", image: UIImage(systemName: "arrow.counterclockwise")) { _ in set(.standard) }
++            reset.accessibilityIdentifier = "sessions.filter.tasks.reset"
++            children.append(UIMenu(options: .displayInline, children: [reset]))
++        }
++        return UIMenu(title: "Tasks", identifier: UIMenu.Identifier("sessions.filter.tasks"), options: .displayInline, children: children)
++    }
++}
+diff --git a/App/Sessions/ProjectTasksWork.swift b/App/Sessions/ProjectTasksWork.swift
+new file mode 100644
+index 0000000..855491a
+--- /dev/null
++++ b/App/Sessions/ProjectTasksWork.swift
+@@ -0,0 +1,438 @@
++// [tasks-projects] Owner 2026-12-12: "one home per project". Working tasks from a project's page: ＋ New Task (the list is
++// made or offered on first use), Work on It (the bot, then the task's chat in the project's folder), Snooze, the swipes,
++// the menu, the Mac's hover buttons and keys. The rules are `ProjectTasks` (HermesKit/Model/ProjectTaskRules.swift).
++
++import SwiftUI
++import UIKit
++
++/// Where a snooze goes.
++enum ProjectTaskSnooze: CaseIterable {
++    case tomorrow, nextWeek, pick
++
++    var title: String {
++        switch self {
++        case .tomorrow: "Tomorrow"
++        case .nextWeek: "Next Week"
++        case .pick: "Choose Date…"
++        }
++    }
++
++    var symbol: String {
++        switch self {
++        case .tomorrow: "sunrise"
++        case .nextWeek: "calendar"
++        case .pick: "calendar.badge.plus"
++        }
++    }
++}
++
++/// What a task's row can do from the project page: one set for the swipe, the menu and the Mac's hover buttons.
++struct ProjectTaskRowActions {
++    var tick: () -> Void
++    var open: () -> Void
++    var work: () -> Void
++    var snooze: (ProjectTaskSnooze) -> Void
++    var delete: () -> Void
++}
++
++extension ProjectTasksBlock {
++    // MARK: ＋ New Task
++
++    /// ＋ on the Tasks heading: the usual New Task sheet with the project's list pre-filed. The list is made (named after the
++    /// project, with its icon and colour) or, when one of the project's name exists, offered, on the first use.
++    func addTask() {
++        guard let host, let block, let (store, context) = Self.tasksStore(), context.canWrite else { return }
++        Haptics.play(.selection)
++        let sessions = ProjectTaskLinks.sessionStore()
++        let label = ProjectTaskLinks.entries().first { $0.key == block.key }?.label ?? Self.fallbackLabel(block.key)
++        switch ProjectTasks.addPlan(key: block.key, label: label, paths: ProjectTaskLinks.paths(block.key), in: store.sections) {
++        case .use(let list):
++            presentNewTask(in: list.id, store: store, context: context)
++        case .make:
++            Task { await linkNewList(label: label, key: block.key, sessions: sessions, store: store, context: context) }
++        case .ask(let same):
++            let alert = UIAlertController(title: "Use your \(same.name) list?",
++                                          message: "Its open tasks will show on this project’s page.", preferredStyle: .alert)
++            alert.addAction(UIAlertAction(title: "Use", style: .default) { [weak self] _ in
++                Task { [weak self] in
++                    guard await ProjectTaskLinks.link(same.id, to: TodoProjectLink(key: block.key, label: label), in: store) else { return }
++                    self?.presentNewTask(in: same.id, store: store, context: context)
++                }
++            })
++            alert.addAction(UIAlertAction(title: "New List", style: .default) { [weak self] _ in
++                Task { [weak self] in await self?.linkNewList(label: label, key: block.key, sessions: sessions, store: store, context: context) }
++            })
++            alert.preferredAction = alert.actions.first
++            host.present(alert, animated: true)
++        }
++    }
++
++    private static func fallbackLabel(_ key: String) -> String {
++        key.split(separator: "/").last.map(String.init) ?? "Project"
++    }
++
++    /// Makes the project's list, links it in the same write, and opens the sheet filed in it.
++    private func linkNewList(label: String, key: String, sessions: SessionStore?, store: TasksStore, context: MorePages.Context) async {
++        let draft = ProjectTasks.newList(id: TodoIDs.local(), label: label, look: sessions?.projectLook(key) ?? ProjectLook(),
++                                         in: store.sections)
++        let link = TodoProjectLink(key: key, label: label)
++        let next = ProjectTasks.linking(draft.id, to: link, in: store.sections + [draft])
++        guard let saved = await store.saveSections(next) else { PagesHaptics.error(); return }
++        guard let list = ProjectTasks.list(forProject: key, paths: ProjectTaskLinks.paths(key), in: saved) else { return }
++        presentNewTask(in: list.id, store: store, context: context)
++    }
++
++    private func presentNewTask(in listID: String, store: TasksStore, context: MorePages.Context) {
++        guard let host else { return }
++        let key = block?.key
++        let sheet = NewTodoSheet.make(store: store, bots: context.bots, preferredBot: nil, section: listID) { [weak self, weak host] made in
++            // [tasks-projects] Owner 2026-12-13: "the tasks show for a split second, then vanish": a new task has no date, so
++            // Today & Needs You dropped it at once. What this page just made stays in the block.
++            if let self, let made, let key, let sessions = ProjectTaskLinks.sessionStore() {
++                let view = sessions.projectTaskView(key)
++                var ids = self.justAdded?.key == key && self.justAdded?.view == view ? self.justAdded?.ids ?? [] : []
++                ids.insert(made.id)
++                self.justAdded = (key, view, ids)
++            }
++            host?.reload(animated: true)
++        }
++        host.present(sheet, animated: true)
++    }
++
++    // MARK: Work on It
++
++    /// The row's verb: the task's bot, else the list's, else the project's default, else ask; the task goes to it and its
++    /// chat opens (in the project's folder).
++    func workOnIt(_ id: String) {
++        guard let (store, context) = Self.tasksStore(), context.canWrite, let task = store.task(id) else { return }
++        Haptics.play(.selection)
++        let list = store.sections.first { $0.id == task.section }
++        let ids = context.bots.map(\.id)
++        switch ProjectTasks.workBot(task: task, list: list, projectBot: projectDefaultBot(ids), bots: ids) {
++        case .bot(let bot): give(id, to: bot, store: store, context: context)
++        case .ask: askBot(id, store: store, context: context)
++        }
++    }
++
++    /// The project's New Chat bot (what its Settings chose, or its only bot), nil to ask.
++    private func projectDefaultBot(_ bots: [String]) -> String? {
++        guard let key = block?.key, let sessions = ProjectTaskLinks.sessionStore() else { return nil }
++        let own = sessions.displayProjectsByProfile.filter { profile, projects in
++            projects.contains { SessionProjects.key($0, profile: profile) == key }
++        }.keys.sorted()
++        return ProjectDefaultBot.resolve(stored: sessions.projectBotChoice(key), own: own, bots: bots)
++    }
++
++    private func askBot(_ id: String, store: TasksStore, context: MorePages.Context) {
++        guard let host else { return }
++        let sheet = UIAlertController(title: "Work on It With…", message: nil, preferredStyle: .actionSheet)
++        for bot in PagesNames.scopeChoices(context.bots) {
++            sheet.addAction(UIAlertAction(title: bot.name, style: .default) { [weak self] _ in
++                self?.give(id, to: bot.id, store: store, context: context)
++            })
++        }
++        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
++        if let popover = sheet.popoverPresentationController {
++            popover.sourceView = host.view
++            popover.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.midY, width: 1, height: 1)
++        }
++        host.present(sheet, animated: true)
++    }
++
++    /// Gives the task to `bot` by itself (as the Task Page's Assign › By Itself does) and opens its chat, which asks the bot
++    /// to start. A task the bot already has just opens.
++    private func give(_ id: String, to bot: String, store: TasksStore, context: MorePages.Context) {
++        guard let task = store.task(id) else { return }
++        guard ProjectTasks.needsAssign(task, to: bot) else { openTask(id, asking: nil); return }
++        let link = TaskChatLinks.link(task, account: context.account)
++        let asks = task.helper != bot && (link == nil || link?.profile != bot)
++        let model = TodoSheetModel(taskID: id, store: store, context: context)
++        if asks { model.onAssigned = { [weak self] words in self?.openTask(id, asking: words) } }
++        model.assign(task.whoKind == .together ? .together : .bot, bot: bot)
++        if !asks { openTask(id, asking: nil) }
++    }
++
++    /// The Task Page (and its chat), and `words` asked in that chat when given.
++    func openTask(_ id: String, asking words: String?) {
++        guard let host, let (store, context) = Self.tasksStore(), store.task(id) != nil else { return }
++        Haptics.play(.soft)
++        var beside = false
++        #if targetEnvironment(macCatalyst)
++        beside = (host.tabBarController as? MainTabController)?.split?.isDouble == true
++        #endif
++        let page = TodoSheet.page(taskID: id, store: store, context: context, beside: beside)
++        let model = TodoSheet.model(of: page)
++        model?.onMarkedDone = { [weak self] task in self?.offerUndo(task, store: store) }
++        model?.onAssigned = { [weak self] words in self?.openTask(id, asking: words) }
++        page.hidesBottomBarWhenPushed = true
++        host.openDetail(page) {
++            MainActor.assumeIsolated {
++                guard let words, let task = store.task(id) else { return }
++                TodoSheet.model(of: page)?.openChat(task, question: words)
++            }
++        }
++    }
++
++    // MARK: Snooze
++
++    /// Pushes the task's date out: tomorrow, next week or a day picked. Undo puts the date back.
++    func snooze(_ id: String, _ choice: ProjectTaskSnooze) {
++        guard let host, let (store, _) = Self.tasksStore(), let task = store.task(id), !store.readOnlyGateway else { return }
++        let before = TodoDates.due(task.due)
++        switch choice {
++        case .tomorrow: move(id, to: Calendar.current.date(byAdding: .day, value: 1, to: Date()), hasTime: false, preserveTime: true, before: before, store: store)
++        case .nextWeek: move(id, to: Calendar.current.date(byAdding: .day, value: 7, to: Date()), hasTime: false, preserveTime: true, before: before, store: store)
++        case .pick:
++            let picker = TodoDatePicker.make(date: before?.date, hasTime: before?.hasTime ?? false, rings: true) { [weak self] date, hasTime in
++                self?.move(id, to: date, hasTime: hasTime, preserveTime: false, before: before, store: store)
++            }
++            host.present(picker, animated: true)
++        }
++    }
++
++    private func move(_ id: String, to date: Date?, hasTime: Bool, preserveTime: Bool, before: TodoDue?, store: TasksStore) {
++        PagesHaptics.selection()
++        Task { [weak self] in
++            guard await store.reschedule([id], to: date, hasTime: hasTime, preserveTime: preserveTime) else { PagesHaptics.error(); return }
++            PagesHaptics.success()
++            guard let self, let host = self.host, let title = store.task(id)?.title else { return }
++            UndoPill.show(label: "Snoozed", wayBack: "“\(title)” keeps its date", in: host) {
++                Task { if await !store.reschedule([id], to: before?.date, hasTime: before?.hasTime ?? false) { PagesHaptics.error() } }
++            }
++        }
++    }
++
++    // MARK: Row actions
++
++    func actions(for id: String) -> ProjectTaskRowActions {
++        ProjectTaskRowActions(tick: { [weak self] in self?.tick(id) }, open: { [weak self] in self?.open(id) },
++                              work: { [weak self] in self?.workOnIt(id) }, snooze: { [weak self] in self?.snooze(id, $0) },
++                              delete: { [weak self] in self?.confirmDelete(id) })
++    }
++
++    private func snoozeMenu(_ id: String) -> UIMenu {
++        UIMenu(title: "Snooze", image: UIImage(systemName: "moon.zzz"),
++               children: ProjectTaskSnooze.allCases.map { choice in
++                   UIAction(title: choice.title, image: UIImage(systemName: choice.symbol)) { [weak self] _ in self?.snooze(id, choice) }
++               })
++    }
++
++    /// The row's menu (long press, right click) and its swipe's More: the same actions as the swipes and the Mac's hover buttons.
++    func contextMenu(for key: String) -> UIContextMenuConfiguration? {
++        guard let id = Self.taskID(rowKey: key), let (store, _) = Self.tasksStore(), store.task(id) != nil else { return nil }
++        return UIContextMenuConfiguration(identifier: key as NSString, previewProvider: nil) { [weak self] _ in self?.menu(for: id) }
++    }
++
++    /// Work on It and Mark Done first (what the swipes do), then Open, Snooze and Delete.
++    func menu(for id: String) -> UIMenu? {
++        guard let (_, context) = Self.tasksStore() else { return nil }
++        var main: [UIMenuElement] = []
++        if context.canWrite {
++            main.append(UIAction(title: "Work on It", image: UIImage(systemName: "bolt")) { [weak self] _ in self?.workOnIt(id) })
++            main.append(UIAction(title: "Mark Done", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.tick(id) })
++        }
++        main.append(UIAction(title: "Open Task", image: UIImage(systemName: "arrow.up.forward.square")) { [weak self] _ in self?.open(id) })
++        var more: [UIMenuElement] = []
++        if context.canWrite {
++            more.append(snoozeMenu(id))
++            more.append(UIAction(title: "Delete Task", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
++                self?.confirmDelete(id)
++            })
++        }
++        return UIMenu(children: [UIMenu(options: .displayInline, children: main), UIMenu(options: .displayInline, children: more)])
++    }
++
++    /// Delete asks first (as the Tasks page does): a swipe or a click never deletes by itself.
++    func confirmDelete(_ id: String) {
++        guard let host, let (store, _) = Self.tasksStore(), let task = store.task(id) else { return }
++        let sheet = UIAlertController(title: "Delete “\(task.title)”?", message: "This can’t be undone.", preferredStyle: .actionSheet)
++        sheet.addAction(UIAlertAction(title: "Delete Task", style: .destructive) { _ in
++            Task { if await store.delete(id) { PagesHaptics.success() } else { PagesHaptics.error() } }
++        })
++        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
++        if let popover = sheet.popoverPresentationController {
++            let cell = host.cell(forKey: Self.rowKey(id))
++            popover.sourceView = cell ?? host.view
++            popover.sourceRect = cell?.bounds ?? CGRect(x: host.view.bounds.midX, y: host.view.bounds.midY, width: 1, height: 1)
++        }
++        host.present(sheet, animated: true)
++    }
++
++    /// More, from the swipe: the row's menu hangs off the row as chat rows' does (a sheet where the row is gone).
++    private func openMore(_ id: String) {
++        guard let menu = menu(for: id) else { return }
++        if RowMoreMenu.open(menu, from: host?.cell(forKey: Self.rowKey(id))) { return }
++        guard let host else { return }
++        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
++        for case let section as UIMenu in menu.children {
++            for case let action as UIAction in section.children {
++                sheet.addAction(UIAlertAction(title: action.title, style: action.attributes.contains(.destructive) ? .destructive : .default) { _ in
++                    action.performWithSender(nil, target: nil)
++                })
++            }
++            for case let sub as UIMenu in section.children where sub.title == "Snooze" {
++                for case let choice as UIAction in sub.children {
++                    sheet.addAction(UIAlertAction(title: "Snooze: \(choice.title)", style: .default) { _ in choice.performWithSender(nil, target: nil) })
++                }
++            }
++        }
++        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
++        if let popover = sheet.popoverPresentationController {
++            popover.sourceView = host.view
++            popover.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.midY, width: 1, height: 1)
++        }
++        host.present(sheet, animated: true)
++    }
++
++    /// Swipe right, as a chat row's leading swipe is the row's own verb: Work on It (a full swipe does it too).
++    func leadingSwipe(for key: String) -> UISwipeActionsConfiguration? {
++        guard let id = Self.taskID(rowKey: key), let (_, context) = Self.tasksStore(), context.canWrite else { return nil }
++        let work = UIContextualAction(style: .normal, title: "Work on It") { [weak self] _, _, finish in
++            finish(true)
++            self?.workOnIt(id)
++        }
++        work.image = UIImage(systemName: "bolt.fill")
++        work.backgroundColor = HQPalette.tint
++        let config = UISwipeActionsConfiguration(actions: [work])
++        config.performsFirstActionWithFullSwipe = true
++        return config
++    }
++
++    /// Swipe left, as a chat row's: Done (outermost; a full swipe does it, with Undo), Delete, More.
++    func trailingSwipe(for key: String) -> UISwipeActionsConfiguration? {
++        guard let id = Self.taskID(rowKey: key), let (_, context) = Self.tasksStore(), context.canWrite else { return nil }
++        let done = UIContextualAction(style: .normal, title: "Done") { [weak self] _, _, finish in
++            finish(true)
++            self?.tick(id)
++        }
++        done.image = UIImage(systemName: "checkmark")
++        done.backgroundColor = .systemGreen
++        let delete = UIContextualAction(style: .normal, title: "Delete") { [weak self] _, _, finish in
++            finish(true)
++            RowMoreMenu.afterSwipe { self?.confirmDelete(id) }
++        }
++        delete.image = UIImage(systemName: "trash.fill")
++        delete.backgroundColor = .systemRed
++        let more = UIContextualAction(style: .normal, title: "More") { [weak self] _, _, finish in
++            finish(true)
++            RowMoreMenu.afterSwipe { self?.openMore(id) }
++        }
++        more.image = UIImage(systemName: "ellipsis.circle.fill")
++        more.backgroundColor = .systemGray
++        let config = UISwipeActionsConfiguration(actions: [done, delete, more])
++        config.performsFirstActionWithFullSwipe = true
++        return config
++    }
++
++    // MARK: Keys (Mac)
++
++    /// The task row the pointer-and-keys focus is on (else the selected one), if there is one.
++    var focusedTaskID: String? {
++        host?.focusedItemKey.flatMap(Self.taskID(rowKey:))
++    }
++
++    /// Space on a task row ticks it off (Undo), where a chat row has no Space.
++    func tickFocused() {
++        guard let id = focusedTaskID else { return }
++        tick(id)
++    }
++
++    // MARK: The row's pull request
++
++    /// The mark a task's row draws: its chat's pull request, for a task of a coding project that has a chat. The check is
++    /// asked for at most once a minute per task.
++    func prState(of task: TodoTask, projectKey: String, sessions: SessionStore?, account: GatewayAccount) -> SessionPRStatus.State? {
++        guard let sessions, sessions.isCodingProject(projectKey), let link = TaskChatLinks.link(task, account: account) else { return nil }
++        let now = Date()
++        if prAsked[task.id].map({ now.timeIntervalSince($0) > 60 }) ?? true {
++            prAsked[task.id] = now
++            let chat = SessionSummary(id: link.sessionId, profile: link.profile, title: task.title, preview: nil, lastActive: nil,
++                                      source: nil, unread: false, isRunning: false)
++            Task { await sessions.refreshPullRequests(for: [chat]) }
++        }
++        return ProjectTasks.prMark(sessions.pullRequest(profile: link.profile, id: link.sessionId))
++    }
++}
++
++// MARK: - The row
++
++/// A task's row on the project page: the Tasks row, and on the Mac ✓, Snooze and ⋯ under the pointer.
++struct ProjectTaskRowView: View {
++    var row: TodoRowModel
++    var actions: ProjectTaskRowActions
++    var canWrite: Bool
++    @State private var over = false
++    /// [tasks-projects] Owner 2026-12-17 (polish): every row in the block stands as tall as one with a bot's line, so a
++    /// one-line task does not sit 10 pt tighter than its neighbours. Follows the text size; the Mac's rows are one line.
++    @ScaledMetric(relativeTo: .callout) private var pitch: CGFloat = 55
++
++    var body: some View {
++        TodoRowView(row: row, toggle: actions.tick, open: actions.open)
++            .frame(minHeight: DeviceWord.isMac ? nil : HQFont.scaled(pitch), alignment: .leading)
++            .overlay(alignment: .trailing) {
++                if DeviceWord.isMac, canWrite, !row.ticking { hover }
++            }
++            .onHover { over = $0 }
++            .onDisappear { over = false }
++            .accessibilityAction(named: "Work on It") { actions.work() }
++            .accessibilityAction(named: "Snooze Until Tomorrow") { actions.snooze(.tomorrow) }
++    }
++
++    /// Kept in the row (clear, and not tappable) while the pointer is away, so a menu that is open stays.
++    private var hover: some View {
++        ProjectTaskHoverBar(actions: actions)
++            .opacity(over ? 1 : 0)
++            .allowsHitTesting(over)
++    }
++}
++
++/// ✓, Work on It, Snooze and ⋯: what a task's row offers under the Mac's pointer.
++struct ProjectTaskHoverBar: View {
++    var actions: ProjectTaskRowActions
++
++    var body: some View {
++        HStack(spacing: dp(2)) {
++            Button(action: actions.tick) { glyph("checkmark") }
++                .buttonStyle(.plain)
++                .help("Mark Done")
++                .accessibilityLabel("Mark Done")
++                .accessibilityIdentifier("task-row.hover.done")
++            Button(action: actions.work) { glyph("bolt") }
++                .buttonStyle(.plain)
++                .help("Work on It")
++                .accessibilityLabel("Work on It")
++                .accessibilityIdentifier("task-row.hover.work")
++            Menu {
++                ForEach(ProjectTaskSnooze.allCases, id: \.self) { choice in
++                    Button(choice.title, systemImage: choice.symbol) { actions.snooze(choice) }
++                }
++            } label: { glyph("moon.zzz") }
++                .menuIndicator(.hidden)
++                .buttonStyle(.plain)
++                .help("Snooze")
++                .accessibilityLabel("Snooze")
++                .accessibilityIdentifier("task-row.hover.snooze")
++            Menu {
++                Button("Open Task", systemImage: "arrow.up.forward.square", action: actions.open)
++                Divider()
++                Button("Delete Task", systemImage: "trash", role: .destructive, action: actions.delete)
++            } label: { glyph("ellipsis") }
++                .menuIndicator(.hidden)
++                .buttonStyle(.plain)
++                .help("More Actions")
++                .accessibilityLabel("More Actions")
++                .accessibilityIdentifier("task-row.hover.more")
++        }
++        .padding(.horizontal, dp(4))
++        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: dp(8)))
++        .padding(.trailing, ListGutter.side)
++    }
++
++    private func glyph(_ name: String) -> some View {
++        Image(systemName: name)
++            .font(Font.hq(.subheadline))
++            .foregroundStyle(Color.hqLabel2)
++            .frame(width: HQFont.scaled(26), height: HQFont.scaled(24))
++            .contentShape(Rectangle())
++    }
++}
+diff --git a/App/Sessions/SessionsViewController.swift b/App/Sessions/SessionsViewController.swift
+index 5f92523..dc353f5 100644
+--- a/App/Sessions/SessionsViewController.swift
++++ b/App/Sessions/SessionsViewController.swift
+@@ -60,6 +60,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate,
+     /// is that bot's chats in no project, not every bot's). Leaving for a project's page or every project drops it.
+     private var homePageBot: String?
+     private var pageSign = ""            // [project-pills] the project page's header, as last drawn
++    /// [tasks-projects] Owner 2026-12-12: "one home per project". The Tasks block above the project page's chats.
++    private(set) lazy var projectTasks = ProjectTasksBlock(host: self)
++    private var tasksSigns: [String: Int] = [:]
+     /// [three-piles] A project's page lists its archived chats as Done: they are read the first time a page shows.
+     private var doneRequested = false
+     /// [project-edge-swipe] A swipe in from the leading edge on a project's page goes back, as a pushed page's does.
+@@ -620,11 +623,13 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate,
+             // Sort By Tokens or Cost).
+             config.headerMode = self?.drawsHeader(section) == true ? .supplementary : .none
+             config.leadingSwipeActionsConfigurationProvider = { [weak self] indexPath in
++                if let self, let item = self.dataSource.itemIdentifier(for: indexPath), ProjectTasksBlock.isKey(item) { return self.projectTasks.leadingSwipe(for: item) }   // [tasks-projects]
+                 guard let self, let organizer = self.organizer, let item = self.dataSource.itemIdentifier(for: indexPath),
+                       !self.busy.contains(Self.realKey(item)), let session = self.sessionsByID[item] else { return nil }
+                 return organizer.leadingActions(for: session, quickPR: self.codingQuickSwipeAction(for: session))
+             }
+             config.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
++                if let self, let item = self.dataSource.itemIdentifier(for: indexPath), ProjectTasksBlock.isKey(item) { return self.projectTasks.trailingSwipe(for: item) }   // [tasks-projects]
+                 guard let self, let organizer = self.organizer, let item = self.dataSource.itemIdentifier(for: indexPath),
+                       !self.busy.contains(Self.realKey(item)), let session = self.sessionsByID[item] else { return nil }
+                 return organizer.trailingActions(for: session, key: Self.realKey(item))
+@@ -1082,9 +1087,15 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate,
+             elementKind: UICollectionView.elementKindSectionHeader) { [weak self] header, _, indexPath in
+             self?.configureHeader(header, section: indexPath.section)
+         }
++        let tasksCells = projectTasks.registrations()   // [tasks-projects]
+         dataSource = UICollectionViewDiffableDataSource<String, String>(collectionView: collectionView) { [weak self] collectionView, indexPath, id in
+             let cell: UICollectionViewCell
+-            if id.hasPrefix(Self.projectMatchPrefix) {
++            if ProjectTasksBlock.isKey(id) {   // [tasks-projects]
++                let kind = id == ProjectTasksBlock.headKey ? tasksCells.head : id == ProjectTasksBlock.noteKey ? tasksCells.note
++                    : id == ProjectTasksBlock.footKey ? tasksCells.foot : id == ProjectTasksBlock.promptKey ? tasksCells.prompt : nil
++                cell = kind.map { collectionView.dequeueConfiguredReusableCell(using: $0, for: indexPath, item: id) }
++                    ?? collectionView.dequeueConfiguredReusableCell(using: tasksCells.row, for: indexPath, item: id)
++            } else if id.hasPrefix(Self.projectMatchPrefix) {
+                 cell = collectionView.dequeueConfiguredReusableCell(using: matchRegistration, for: indexPath, item: id)
+             } else if id == Self.otherAppsKey {
+                 cell = collectionView.dequeueConfiguredReusableCell(using: appsRegistration, for: indexPath, item: id)
+@@ -2161,7 +2172,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate,
+             // screen beside the chat, so only the chat on show stays there once read.
+             if paneKeepsSelection { store.keepNew.formIntersection(onShowKey.map { [$0] } ?? []) }
+             store.holdNew()
+-            groups = store.listGroups(order: chipBots.map(\.id), botNames: names, phoneSessions: compactSessions)
++            groups = projectTasks.withTaskCounts(store.listGroups(order: chipBots.map(\.id), botNames: names, phoneSessions: compactSessions), sessions: store)   // [tasks-projects]
++            store.projectTaskStates = ProjectTasksBlock.pillStates(store.projectEntries(order: chipBots.map(\.id), bot: store.botFilter), sessions: store)
+             sessions = groups.flatMap(\.sessions)
+             // [openclaw-chats] The Mac's way into the sessions table: the list's last row (the iPhone's is in Filter).
+             if isOpenClaw, DeviceWord.isMac, store.statusChip == nil, !sessions.isEmpty || groups.contains(where: \.collapsed),
+@@ -2259,7 +2271,11 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate,
+             snapshot.appendItems(items, toSection: section)
+             if group.id == "project-matches" { snapshot.appendItems(projectHits, toSection: section) }
+             if group.id == SessionListPipeline.otherAppsId { snapshot.appendItems([Self.otherAppsKey], toSection: section) }
+-            if group.id == SessionListPipeline.pageId { snapshot.appendItems([Self.pageKey], toSection: section) }
++            if group.id == SessionListPipeline.pageId {
++                snapshot.appendItems([Self.pageKey], toSection: section)
++                // [tasks-projects] The page's Tasks block, above its chats (the same section: no section number shifts).
++                snapshot.appendItems(projectTasks.items(pageKey: group.pageKey, sessions: store, chip: store?.statusChip), toSection: section)
++            }
+             if group.id == Self.manageGroupId { snapshot.appendItems([Self.manageKey], toSection: section) }
+             if !group.collapsed, group.more > 0 || group.expanded {
+                 snapshot.appendItems([Self.moreKey(group.id)], toSection: section)
+@@ -2289,6 +2305,10 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate,
+             if sign != pageSign, snapshot.itemIdentifiers.contains(Self.pageKey) { snapshot.reconfigureItems([Self.pageKey]) }
+             pageSign = sign
+         }
++        // [tasks-projects] A task row or the heading whose words changed is drawn again in place.
++        let tasksChanged = projectTasks.changedKeys(previous: tasksSigns).filter { snapshot.itemIdentifiers.contains($0) }
++        if !tasksChanged.isEmpty { snapshot.reconfigureItems(tasksChanged) }
++        tasksSigns = projectTasks.lastSigns
+         // The Other Apps row redraws when its platforms, count or time change.
+         if let apps = groups.first(where: { $0.id == SessionListPipeline.otherAppsId }) {
+             let sign = apps.platforms.joined(separator: ",") + "|\(apps.total)|" + ListTime.string(apps.newest) + "|\(apps.waiting)|\(Theme.isDesktop)"
+@@ -2756,6 +2776,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate,
+             return
+         }
+         if id == Self.pageKey { collectionView.deselectItem(at: indexPath, animated: false); return }   // [project-pills]
++        if projectTasks.select(id) { collectionView.deselectItem(at: indexPath, animated: false); return }   // [tasks-projects]
+         if id == Self.manageKey {
+             collectionView.deselectItem(at: indexPath, animated: false)
+             organizer?.openOpenClawManageSessions()
+@@ -2772,11 +2793,11 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate,
+ 
+     /// [project-cards] New Chat is not a row to select: its menu takes the tap.
+     func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool {
+-        dataSource.itemIdentifier(for: indexPath).map { Self.groupId(newKey: $0) == nil && $0 != Self.pageKey } ?? true
++        dataSource.itemIdentifier(for: indexPath).map { Self.groupId(newKey: $0) == nil && $0 != Self.pageKey && ProjectTasksBlock.selectable($0) } ?? true
+     }
+ 
+     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
+-        dataSource.itemIdentifier(for: indexPath).map { Self.groupId(newKey: $0) == nil && $0 != Self.pageKey } ?? true
++        dataSource.itemIdentifier(for: indexPath).map { Self.groupId(newKey: $0) == nil && $0 != Self.pageKey && ProjectTasksBlock.selectable($0) } ?? true
+     }
+ 
+     /// [page-count-chips] Each count chip on a project's page filters strictly and independently (`Needs You`, `New`, `Working`).
+@@ -2839,9 +2860,24 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate,
+         next.wantsPriorityOverSystemBehavior = true
+         let prev = UIKeyCommand(title: "Previous Chat in Queue", action: #selector(stepQueuePrevious), input: UIKeyCommand.inputUpArrow, modifierFlags: [.alternate])
+         prev.wantsPriorityOverSystemBehavior = true
++        // [tasks-projects] Space on a task row of the project page ticks it off (Undo); on anything else it is left alone.
++        if DeviceWord.isMac, projectTasks.focusedTaskID != nil {
++            let tick = UIKeyCommand(title: "Mark Task Done", action: #selector(tickFocusedTask), input: " ")
++            tick.wantsPriorityOverSystemBehavior = true
++            return [next, prev, tick]
++        }
+         return [next, prev]
+     }
+ 
++    @objc private func tickFocusedTask() { projectTasks.tickFocused() }
++
++    /// [tasks-projects] The item the keys act on: the one the keyboard focus is on, else the selected one.
++    var focusedItemKey: String? {
++        guard isViewLoaded, dataSource != nil else { return nil }
++        let focused = (UIFocusSystem.focusSystem(for: self)?.focusedItem as? UICollectionViewCell).flatMap { collectionView.indexPath(for: $0) }
++        return (focused ?? collectionView.indexPathsForSelectedItems?.first).flatMap { dataSource.itemIdentifier(for: $0) }
++    }
++
+     @objc private func stepQueueNext() { stepQueue(delta: 1) }
+     @objc private func stepQueuePrevious() { stepQueue(delta: -1) }
+ 
+@@ -2858,6 +2894,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate,
+ 
+     func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+                         point: CGPoint) -> UIContextMenuConfiguration? {
++        if let indexPath = indexPaths.first, let item = dataSource.itemIdentifier(for: indexPath), ProjectTasksBlock.isKey(item) {
++            return projectTasks.contextMenu(for: item)   // [tasks-projects]
++        }
+         guard let indexPath = indexPaths.first, let item = dataSource.itemIdentifier(for: indexPath),
+               Self.groupId(moreKey: item) == nil, Self.groupId(newKey: item) == nil else { return nil }
+         let id = Self.realKey(item)
+@@ -3119,6 +3158,13 @@ extension SessionsViewController {
+     }
+ 
+     private func filterElements(_ state: SessionFilterState) -> [UIMenuElement] {
++        let base = baseFilterElements(state)
++        // [tasks-projects] The project page's own Tasks section, first.
++        guard let tasks = projectTasks.filterMenu(pageKey: projectPageKey, sessions: store, changed: { [weak self] in self?.reload(animated: true) }) else { return base }
++        return [tasks] + base
++    }
++
++    private func baseFilterElements(_ state: SessionFilterState) -> [UIMenuElement] {
+         var elements = SessionFilterMenu.elements(SessionFilterMenuModel.nodes(state, end: menuEnd)) { [weak self] action, item in
+             self?.perform(action, item)
+         }
+diff --git a/HermesKit/Model/ProjectTaskLinkRules.swift b/HermesKit/Model/ProjectTaskLinkRules.swift
+new file mode 100644
+index 0000000..135b842
+--- /dev/null
++++ b/HermesKit/Model/ProjectTaskLinkRules.swift
+@@ -0,0 +1,62 @@
++// [tasks-projects] Owner 2026-12-13: "per project, not a global sheet". The rules behind linking a task list to a project:
++// the one inline question a project's page asks, the order the project pickers list projects in, and which lists a link
++// follows when its project is renamed. No UIKit: unit-tested in Tests/Sessions/ProjectTaskLinkTests.
++
++import Foundation
++
++/// "Show your HQ list here?": an unlinked list that carries this project's name, offered on that project's page only.
++nonisolated struct ProjectLinkPrompt: Hashable, Sendable {
++    var list: TodoUserSection
++    /// Open tasks in it: the prompt says what linking would show.
++    var openCount: Int
++    /// Other projects that also have a same-name list waiting: "Link Other Projects…" shows only when there are.
++    var others: Int
++}
++
++/// A project as a picker lists it.
++nonisolated struct ProjectPick: Hashable, Sendable, Identifiable {
++    var entry: SessionProjectEntry
++    /// The list that already holds it, if any: choosing the project moves the link.
++    var holder: TodoUserSection?
++    var id: String { entry.key }
++}
++
++nonisolated extension ProjectTasks {
++    // MARK: The page's own question
++
++    /// The prompt for the project on show: only when it has no list, an unlinked list carries its folded name, and Not Now
++    /// has not been said for it. `projects` are the ones a list can link to (archived ones already left out).
++    static func prompt(forProject key: String, paths: [String] = [], lists: [TodoUserSection], projects: [SessionProjectEntry],
++                       tasks: [TodoTask], dismissed: Set<String>) -> ProjectLinkPrompt? {
++        let here = normal(key)
++        guard !here.isEmpty, !dismissed.map(normal).contains(here),
++              list(forProject: key, paths: paths, in: lists) == nil else { return nil }
++        let matches = nameMatches(lists: lists, projects: projects, tasks: tasks)
++        guard let mine = matches.first(where: { normal($0.project.key) == here }) else { return nil }
++        return ProjectLinkPrompt(list: mine.list, openCount: mine.openCount, others: matches.count - 1)
++    }
++
++    // MARK: Pickers
++
++    /// The projects a picker offers, none archived: those with no list first (each group in the order given), then the ones
++    /// a list already holds (choosing one of those moves its link).
++    static func picks(entries: [SessionProjectEntry], lists: [TodoUserSection], archived: Set<String>,
++                      excludingList listID: String? = nil) -> [ProjectPick] {
++        let open = entries.filter { !$0.isFolder && $0.key != SessionProjects.homeKey && !archived.contains($0.key) }
++        let picks = open.map { entry in ProjectPick(entry: entry, holder: holder(of: entry.key, besides: listID, in: lists)) }
++        return picks.filter { $0.holder == nil } + picks.filter { $0.holder != nil }
++    }
++
++    // MARK: Renamed projects
++
++    /// Lists whose link still carries a project's old name: the link's label is what bots see (`project_lists`), so it follows
++    /// the project's own name. Each is `(list id, the link it should carry)`.
++    static func relabelled(_ lists: [TodoUserSection], among entries: [SessionProjectEntry],
++                           pathsByKey: [String: [String]] = [:]) -> [(id: String, link: TodoProjectLink)] {
++        lists.compactMap { list in
++            guard let link = list.project, let entry = project(of: list, among: entries, pathsByKey: pathsByKey),
++                  !entry.label.isEmpty, entry.label != link.label else { return nil }
++            return (list.id, TodoProjectLink(key: link.key, label: entry.label))
++        }
++    }
++}
+diff --git a/HermesKit/Model/ProjectTaskRules.swift b/HermesKit/Model/ProjectTaskRules.swift
+new file mode 100644
+index 0000000..2106570
+--- /dev/null
++++ b/HermesKit/Model/ProjectTaskRules.swift
+@@ -0,0 +1,97 @@
++// [tasks-projects] Owner 2026-12-12: "one home per project". The rules behind working tasks from a project's page: which
++// list a ＋ files into (and when a list is made or offered), which bot "Work on It" gives a task to, which folder a task's
++// chat starts in, what the Task Page says about it, and when a task's row shows a pull request. No UIKit: every rule is
++// unit-tested (Tests/Sessions/ProjectTasksWorkTests).
++
++import Foundation
++
++/// What the Tasks block's ＋ does for a project (link by use: nothing is set up before the first task).
++nonisolated enum ProjectTaskAdd: Equatable, Sendable {
++    /// The project has its list: file the task there.
++    case use(TodoUserSection)
++    /// A list with the project's name exists and holds no project: "Use your HQ list?" [Use] [New List].
++    case ask(TodoUserSection)
++    /// No list: make one named after the project (its icon and colour) and link it.
++    case make
++}
++
++/// The bot "Work on It" gives a task to.
++nonisolated enum ProjectWorkBot: Equatable, Sendable {
++    case bot(String)
++    /// Nothing says which: the row asks.
++    case ask
++}
++
++nonisolated extension ProjectTasks {
++    // MARK: ＋ New Task
++
++    /// The project's list, else a list of its name that no project holds yet (asked about), else a new list.
++    static func addPlan(key: String, label: String, paths: [String] = [], in sections: [TodoUserSection]) -> ProjectTaskAdd {
++        if let list = list(forProject: key, paths: paths, in: sections) { return .use(list) }
++        let name = folded(label)
++        if !name.isEmpty, let same = sections.first(where: { $0.project == nil && folded($0.name) == name }) { return .ask(same) }
++        return .make
++    }
++
++    /// The list a first ＋ makes: the project's name, its icon and colour (the list's own next colour when the project has
++    /// none). 60 characters at most, as a list's name is.
++    static func newList(id: String, label: String, look: ProjectLook, in sections: [TodoUserSection]) -> TodoUserSection {
++        let wearing = listLook(of: look)
++        return TodoUserSection(id: id, name: String(label.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)),
++                               color: (wearing.color ?? TodoLists.nextColor(sections)).rawValue,
++                               icon: look.symbol == nil ? nil : wearing.icon)
++    }
++
++    // MARK: Work on It
++
++    /// The task's bot, else its list's, else the project's default, else ask. Each must still be one of `bots`.
++    static func workBot(task: TodoTask, list: TodoUserSection?, projectBot: String?, bots: [String]) -> ProjectWorkBot {
++        for pick in [task.helper, list?.bot, projectBot] {
++            if let pick, !pick.isEmpty, pick != ProjectDefaultBot.ask, bots.contains(pick) { return .bot(pick) }
++        }
++        return .ask
++    }
++
++    /// Whether giving the task to `bot` changes anything: it has none, or another bot, or is only the owner's.
++    static func needsAssign(_ task: TodoTask, to bot: String) -> Bool {
++        task.helper != bot || task.whoKind == .me
++    }
++
++    // MARK: The folder
++
++    /// The folder a task's chat starts in: the root of the project its list is linked to, when that project is still there
++    /// and its root is a real folder. Nil for a task in no list, a list with no project, a dangling link, or a project with
++    /// no folder (then the chat starts as every task chat did).
++    static func chatFolder(for task: TodoTask, in sections: [TodoUserSection], among entries: [SessionProjectEntry],
++                           pathsByKey: [String: [String]] = [:]) -> String? {
++        guard let id = task.section, let section = sections.first(where: { $0.id == id }),
++              let entry = project(of: section, among: entries, pathsByKey: pathsByKey) else { return nil }
++        let root = normal(entry.key)
++        return root.hasPrefix("/") || root.hasPrefix("~/") ? root : nil
++    }
++
++    /// A folder as the Task Page says it: "~/Projects/demo" for a home folder, as is otherwise.
++    static func folderWords(_ path: String) -> String {
++        let root = normal(path)
++        for home in ["/Users/", "/home/"] where root.hasPrefix(home) {
++            let rest = root.dropFirst(home.count)
++            guard let slash = rest.firstIndex(of: "/") else { return "~" }
++            return "~" + rest[slash...]
++        }
++        return root
++    }
++
++    /// The Task Page's who-row line: "works in ~/Projects/demo", only when the chat was started in that folder.
++    static func worksInWords(startedIn folder: String?, hasChat: Bool) -> String? {
++        guard hasChat, let folder, !normal(folder).isEmpty else { return nil }
++        return "works in \(folderWords(folder))"
++    }
++
++    // MARK: The row's pull request
++
++    /// The mark a task's row draws for its chat's pull request: none while checking, unknown or absent.
++    static func prMark(_ status: SessionPRStatus?) -> SessionPRStatus.State? {
++        guard let status, status.drawsMark, status.state != .unknown, status.state != .none else { return nil }
++        return status.state
++    }
++}
+diff --git a/HermesKit/Model/ProjectTaskView.swift b/HermesKit/Model/ProjectTaskView.swift
+new file mode 100644
+index 0000000..6cc60d9
+--- /dev/null
++++ b/HermesKit/Model/ProjectTaskView.swift
+@@ -0,0 +1,214 @@
++// [tasks-projects] Owner 2026-12-13: "the Tasks block gets its own Filter and Sort … remembered per project". What a project
++// page's Tasks block shows (Show), in what order (Sort), and for whom or under which tag. Pure: the menu, the stored
++// string and every rule are unit-tested (Tests/Sessions/ProjectTaskViewTests).
++
++import Foundation
++
++/// Which open tasks the block lists. `todayAndNeedsYou` is the default.
++nonisolated enum ProjectTaskShow: String, CaseIterable, Sendable {
++    case todayAndNeedsYou = "today-needs", allOpen = "all", needsYou = "needs", today, upcoming, hidden
++
++    var title: String {
++        switch self {
++        case .todayAndNeedsYou: "Today & Needs You"
++        case .allOpen: "All Open"
++        case .needsYou: "Needs You"
++        case .today: "Today"
++        case .upcoming: "Upcoming"
++        case .hidden: "Hidden"
++        }
++    }
++}
++
++/// How the shown tasks are ordered. `smart` is the block's own order: needs you, finished, working, the rest.
++nonisolated enum ProjectTaskSort: String, CaseIterable, Sendable {
++    case smart, due, priority, listOrder = "list", newest
++
++    var title: String {
++        switch self {
++        case .smart: "Smart"
++        case .due: "Due Date"
++        case .priority: "Priority"
++        case .listOrder: "List Order"
++        case .newest: "Newest"
++        }
++    }
++}
++
++/// One project's choices. Stored as one short string (`show=…;sort=…;who=…;tag=…`) so it syncs like the other project prefs;
++/// a part that is the default is left out, and nothing stored means all defaults.
++nonisolated struct ProjectTaskView: Hashable, Sendable {
++    var show: ProjectTaskShow = .todayAndNeedsYou
++    var sort: ProjectTaskSort = .smart
++    /// Only tasks of this kind (mine, a bot's, together); nil: everyone's.
++    var who: TodoWho?
++    /// Only tasks with this tag (folded, so "Home" and "home" are one); nil: any.
++    var tag: String?
++
++    static let standard = ProjectTaskView()
++
++    var isStandard: Bool { self == .standard }
++    var hidden: Bool { show == .hidden }
++    /// Who or tag narrows the list (the empty words then say so).
++    var narrowed: Bool { who != nil || tag != nil }
++
++    // MARK: Stored form
++
++    var raw: String {
++        var parts: [String] = []
++        if show != .todayAndNeedsYou { parts.append("show=\(show.rawValue)") }
++        if sort != .smart { parts.append("sort=\(sort.rawValue)") }
++        if let who { parts.append("who=\(who.rawValue)") }
++        if let tag, !tag.isEmpty { parts.append("tag=\(tag.replacingOccurrences(of: ";", with: " "))") }
++        return parts.joined(separator: ";")
++    }
++
++    init(show: ProjectTaskShow = .todayAndNeedsYou, sort: ProjectTaskSort = .smart, who: TodoWho? = nil, tag: String? = nil) {
++        self.show = show; self.sort = sort; self.who = who; self.tag = tag
++    }
++
++    /// Anything unreadable reads as the default for that part.
++    init(raw: String?) {
++        for part in (raw ?? "").split(separator: ";") {
++            guard let eq = part.firstIndex(of: "=") else { continue }
++            let key = part[..<eq], value = String(part[part.index(after: eq)...])
++            switch key {
++            case "show": show = ProjectTaskShow(rawValue: value) ?? .todayAndNeedsYou
++            case "sort": sort = ProjectTaskSort(rawValue: value) ?? .smart
++            case "who": who = TodoWho(rawValue: value)
++            case "tag": tag = value.isEmpty ? nil : value
++            default: break
++            }
++        }
++    }
++}
++
++nonisolated extension ProjectTasks {
++    // MARK: Filter
++
++    /// A task that needs you: a bot's question, or a bot's finished part waiting for you.
++    static func needsYou(_ task: TodoTask) -> Bool { [.question, .ready].contains(ProjectTaskState(task)) }
++
++    private static func day(_ raw: String?, calendar: Calendar) -> Date? {
++        TodoDates.due(raw, calendar: calendar).map { calendar.startOfDay(for: $0.date) }
++    }
++
++    /// Today's work: due today or before, or, with no due date, started by now. A task due later is not today's, even
++    /// when it has started (it is Upcoming).
++    static func isToday(_ task: TodoTask, now: Date, calendar: Calendar = .current) -> Bool {
++        let today = calendar.startOfDay(for: now)
++        if let due = day(task.due, calendar: calendar) { return due <= today && startsByNow(task, today: today, calendar: calendar) }
++        return task.starts != nil && startsByNow(task, today: today, calendar: calendar)
++    }
++
++    /// Later: due after today, or not started yet.
++    static func isUpcoming(_ task: TodoTask, now: Date, calendar: Calendar = .current) -> Bool {
++        let today = calendar.startOfDay(for: now)
++        if !startsByNow(task, today: today, calendar: calendar) { return true }
++        return day(task.due, calendar: calendar).map { $0 > today } ?? false
++    }
++
++    private static func startsByNow(_ task: TodoTask, today: Date, calendar: Calendar) -> Bool {
++        day(task.starts, calendar: calendar).map { $0 <= today } ?? true
++    }
++
++    /// The tags the list's tasks carry, folded and sorted (what Filter › Tag offers).
++    static func tags(in open: [TodoTask]) -> [String] {
++        Array(Set(open.flatMap(\.tags).map(foldedTag).filter { !$0.isEmpty })).sorted()
++    }
++
++    static func foldedTag(_ tag: String) -> String { folded(tag) }
++
++    /// `open` narrowed by the view's Show, Who and Tag. Hidden shows nothing.
++    static func filtered(_ open: [TodoTask], view: ProjectTaskView, now: Date, calendar: Calendar = .current) -> [TodoTask] {
++        open.filter { task in
++            if let who = view.who, task.whoKind != who { return false }
++            if let tag = view.tag, !task.tags.map(foldedTag).contains(foldedTag(tag)) { return false }
++            switch view.show {
++            case .hidden: return false
++            case .allOpen: return true
++            case .needsYou: return needsYou(task)
++            case .today: return isToday(task, now: now, calendar: calendar)
++            case .todayAndNeedsYou: return needsYou(task) || isToday(task, now: now, calendar: calendar)
++            case .upcoming: return isUpcoming(task, now: now, calendar: calendar)
++            }
++        }
++    }
++
++    // MARK: Sort
++
++    /// `tasks` in the view's order. Every order breaks a tie by the list's own order, then the id, so it never shuffles.
++    static func sorted(_ tasks: [TodoTask], by sort: ProjectTaskSort, calendar: Calendar = .current) -> [TodoTask] {
++        func own(_ a: TodoTask, _ b: TodoTask) -> Bool { (a.order, a.id) < (b.order, b.id) }
++        func due(_ t: TodoTask) -> Date { TodoDates.due(t.due, calendar: calendar)?.date ?? .distantFuture }
++        func rank(_ t: TodoTask) -> Int { t.priority == 0 ? 4 : t.priority }
++        func created(_ t: TodoTask) -> Date { TodoDates.moment(t.createdAt) ?? .distantPast }
++        switch sort {
++        case .smart: return ordered(tasks.sorted(by: own))
++        case .listOrder: return tasks.sorted(by: own)
++        case .due: return tasks.sorted { due($0) != due($1) ? due($0) < due($1) : own($0, $1) }
++        case .priority: return tasks.sorted { rank($0) != rank($1) ? rank($0) < rank($1) : own($0, $1) }
++        case .newest: return tasks.sorted { created($0) != created($1) ? created($0) > created($1) : own($0, $1) }
++        }
++    }
++
++    // MARK: Rows
++
++    /// The block's rows: the open tasks the view lets through, in its order, up to three, widened to the number
++    /// that need you (five at most). A header chip overrides Show: it lists every task in its state (five at most).
++    /// `keeping`: tasks this page just made. A new task has no date, so Today & Needs You would drop it the moment it was
++    /// filed ("it showed for a split second, then vanished"); these stay in the block, whatever the view, until the view changes.
++    static func rows(_ open: [TodoTask], view: ProjectTaskView, chip: ProjectTaskState? = nil, now: Date,
++                     calendar: Calendar = .current, keeping: Set<String> = []) -> [TodoTask] {
++        guard !view.hidden else { return [] }
++        if chip == nil, !keeping.isEmpty {
++            let ordered = sorted(filtered(open, view: view, now: now, calendar: calendar), by: view.sort, calendar: calendar)
++            let limit = min(hardCap, max(shownRows, ordered.filter(needsYou).count))
++            let head = Array(ordered.prefix(limit))
++            let missing = open.filter { keeping.contains($0.id) && !head.contains($0) }
++            guard !missing.isEmpty else { return head }
++            return sorted(Array(head.prefix(max(0, limit - missing.count))) + missing, by: view.sort, calendar: calendar)
++        }
++        if let chip {
++            var wide = view; wide.show = .allOpen
++            let state = filtered(open, view: wide, now: now, calendar: calendar).filter { ProjectTaskState($0) == chip }
++            return Array(sorted(state, by: view.sort, calendar: calendar).prefix(hardCap))
++        }
++        let ordered = sorted(filtered(open, view: view, now: now, calendar: calendar), by: view.sort, calendar: calendar)
++        let urgent = ordered.filter(needsYou).count
++        return Array(ordered.prefix(min(hardCap, max(shownRows, urgent))))
++    }
++
++    /// What a narrowed block says when nothing matches (the foot still says "All Tasks, N").
++    static func emptyWords(view: ProjectTaskView, chip: ProjectTaskState?) -> String {
++        if chip != nil { return emptyWords(chip: chip) }
++        if view.narrowed { return "No tasks match" }
++        switch view.show {
++        case .todayAndNeedsYou, .today: return "Nothing for today"
++        case .upcoming: return "Nothing upcoming"
++        case .needsYou: return "No tasks need you"
++        case .allOpen, .hidden: return "No open tasks"
++        }
++    }
++
++    /// The foot: "All Tasks, 7" (open tasks), kept in every state once the project has a list.
++    static func allTasksWords(open: Int) -> String { "All Tasks, \(open)" }
++
++    // MARK: Menu words
++
++    /// One line for the Tasks submenu: "Today & Needs You · Smart", plus who and tag when set.
++    static func summary(_ view: ProjectTaskView) -> String {
++        var parts = [view.show.title, view.sort.title]
++        if let who = view.who { parts.append(whoTitle(who)) }
++        if let tag = view.tag { parts.append("#\(tag)") }
++        return parts.joined(separator: " · ")
++    }
++
++    static func whoTitle(_ who: TodoWho) -> String {
++        switch who {
++        case .me: "Mine"
++        case .bot: "Bots"
++        case .together: "Together"
++        }
++    }
++}
+diff --git a/HermesKit/Model/ProjectTasks.swift b/HermesKit/Model/ProjectTasks.swift
+new file mode 100644
+index 0000000..50dca67
+--- /dev/null
++++ b/HermesKit/Model/ProjectTasks.swift
+@@ -0,0 +1,206 @@
++// [tasks-projects] Owner 2026-12-12: "one home per project". The pure rules behind the project page's Tasks block: which
++// list is a project's, which open tasks the block shows and in what order, what the header chips add up to, and which
++// lists carry a project's name. No UIKit: every rule is unit-tested (Tests/Sessions/ProjectTasksTests).
++
++import Foundation
++
++/// What a task is in the three words the header chips use.
++nonisolated enum ProjectTaskState: Int, Hashable, Sendable {
++    /// `needs_you`: a bot has a question. Chip: Needs You.
++    case question
++    /// `ready`: a bot finished its part. Chip: New.
++    case ready
++    /// `working`: a bot is on it. Chip: Working.
++    case working
++    /// Anything else open.
++    case open
++
++    init(_ task: TodoTask) {
++        switch task.status {
++        case "needs_you": self = .question
++        case "ready": self = .ready
++        case "working": self = .working
++        default: self = .open
++        }
++    }
++}
++
++/// The chat chips' counts, for tasks or for chats and tasks together.
++nonisolated struct ProjectChipCounts: Hashable, Sendable {
++    var needs = 0
++    var ready = 0
++    var busy = 0
++
++    static let zero = ProjectChipCounts()
++
++    static func + (a: ProjectChipCounts, b: ProjectChipCounts) -> ProjectChipCounts {
++        ProjectChipCounts(needs: a.needs + b.needs, ready: a.ready + b.ready, busy: a.busy + b.busy)
++    }
++}
++
++/// A list and a project that carry the same name, offered once by "Show these lists on their projects?".
++nonisolated struct ProjectListMatch: Hashable, Sendable, Identifiable {
++    var list: TodoUserSection
++    var project: SessionProjectEntry
++    /// Open tasks in the list: the sheet says what you would link.
++    var openCount: Int
++    var id: String { list.id }
++}
++
++nonisolated enum ProjectTasks {
++    /// The most rows the block shows, and the most when tasks need you or are finished.
++    static let shownRows = 3
++    static let hardCap = 5
++
++    // MARK: Which list
++
++    /// The list that is `key`'s task list: the one linked to the key itself, else the one linked to a folder that one of
++    /// the project's `paths` holds (a repo added later still finds it). Nil when none.
++    static func list(forProject key: String, paths: [String] = [], in sections: [TodoUserSection]) -> TodoUserSection? {
++        let key = normal(key)
++        guard !key.isEmpty else { return nil }
++        if let hit = sections.first(where: { $0.project.map { normal($0.key) } == key }) { return hit }
++        let roots = paths.map(normal).filter { !$0.isEmpty }
++        guard !roots.isEmpty else { return nil }
++        return sections.first { section in
++            guard let linked = section.project.map({ normal($0.key) }), !linked.isEmpty else { return false }
++            return roots.contains { linked == $0 || linked.hasPrefix($0 + "/") }
++        }
++    }
++
++    /// The project (an entry's key) a list is linked to, if the link still points at a project: its key, or a folder inside
++    /// one of that project's paths. Nil is a dangling link ("folder not found").
++    static func project(of section: TodoUserSection, among entries: [SessionProjectEntry],
++                        pathsByKey: [String: [String]] = [:]) -> SessionProjectEntry? {
++        guard let linked = section.project.map({ normal($0.key) }), !linked.isEmpty else { return nil }
++        if let hit = entries.first(where: { normal($0.key) == linked }) { return hit }
++        return entries.first { entry in
++            (pathsByKey[entry.key] ?? []).map(normal).contains { linked == $0 || linked.hasPrefix($0 + "/") }
++        }
++    }
++
++    /// The folder, as `SessionProjects.key` writes it: trimmed, no trailing slash.
++    static func normal(_ path: String) -> String {
++        var root = path.trimmingCharacters(in: .whitespacesAndNewlines)
++        while root.count > 1, root.hasSuffix("/") { root.removeLast() }
++        return root
++    }
++
++    // MARK: Which tasks
++
++    /// A list's open tasks in its own order (done ones left out).
++    static func openTasks(in listID: String, of tasks: [TodoTask]) -> [TodoTask] {
++        tasks.filter { $0.section == listID && !$0.isDone }.sorted { $0.order < $1.order }
++    }
++
++    /// Question first, then finished, then working, then the rest; each in the list's own order.
++    static func ordered(_ open: [TodoTask]) -> [TodoTask] {
++        let indexed = open.enumerated().map { (index: $0.offset, task: $0.element, state: ProjectTaskState($0.element)) }
++        return indexed.sorted { a, b in
++            a.state.rawValue != b.state.rawValue ? a.state.rawValue < b.state.rawValue : a.index < b.index
++        }.map(\.task)
++    }
++
++    /// The block's rows: up to three, but a task that needs you or is finished is never hidden (five at most). `open` is
++    /// one list's open tasks. A chip narrows them to its state; then every match shows (still five at most).
++    static func rows(_ open: [TodoTask], chip: ProjectTaskState? = nil) -> [TodoTask] {
++        let sorted = ordered(open)
++        if let chip { return Array(sorted.filter { ProjectTaskState($0) == chip }.prefix(hardCap)) }
++        let urgent = sorted.prefix { [.question, .ready].contains(ProjectTaskState($0)) }.count
++        return Array(sorted.prefix(min(hardCap, max(shownRows, urgent))))
++    }
++
++    /// Chips' counts of one list's open tasks.
++    static func counts(_ open: [TodoTask]) -> ProjectChipCounts {
++        var out = ProjectChipCounts()
++        for task in open {
++            switch ProjectTaskState(task) {
++            case .question: out.needs += 1
++            case .ready: out.ready += 1
++            case .working: out.busy += 1
++            case .open: break
++            }
++        }
++        return out
++    }
++
++    /// Chats and tasks: what a project's chips, pill, card badge and sidebar row say. Sessions' own pill stays chats-only.
++    static func sum(chats: ProjectChipCounts, tasks: ProjectChipCounts) -> ProjectChipCounts { chats + tasks }
++
++    /// What a project's pill takes from its tasks: the same three states the chats give it.
++    static func states(_ counts: ProjectChipCounts) -> Set<SessionProjectState> {
++        var out = Set<SessionProjectState>()
++        if counts.needs > 0 { out.insert(.needsYou) }
++        if counts.ready > 0 { out.insert(.ready) }
++        if counts.busy > 0 { out.insert(.working) }
++        return out
++    }
++
++    /// The heading's words: "Tasks, 7", or just "Tasks" with none open.
++    static func heading(open: Int) -> String { open > 0 ? "Tasks, \(open)" : "Tasks" }
++
++    /// What a narrowed block says when no task matches.
++    static func emptyWords(chip: ProjectTaskState?) -> String {
++        switch chip {
++        case .question: return "No tasks need you"
++        case .ready: return "No tasks are new"
++        case .working: return "No tasks are working"
++        default: return "No open tasks"
++        }
++    }
++
++    // MARK: Look
++
++    /// The list colour nearest each project colour (`SessionColors.names`' order): a linked list's tile wears it.
++    private static let colourOfProject: [TodoListColor] = [.red, .orange, .yellow, .green, .green, .teal, .teal, .blue, .blue,
++                                                           .purple, .pink, .pink]
++
++    /// What a linked list's tile shows: the project's symbol (a folder when its icon is an emoji or none) and its colour
++    /// (nil when the project has none: the list keeps its own).
++    static func listLook(of look: ProjectLook) -> (icon: String, color: TodoListColor?) {
++        (look.symbol ?? "folder", look.color.flatMap { colourOfProject.indices.contains($0) ? colourOfProject[$0] : nil })
++    }
++
++    // MARK: Names
++
++    /// A name as the match sheet compares it: case, accents and edge spaces folded away.
++    static func folded(_ name: String) -> String {
++        name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
++            .trimmingCharacters(in: .whitespacesAndNewlines)
++    }
++
++    /// Lists with no project whose folded name is exactly one project's, where that project has no list yet. One pair per
++    /// list and per project (the first in order); never fuzzy.
++    static func nameMatches(lists: [TodoUserSection], projects: [SessionProjectEntry], tasks: [TodoTask] = []) -> [ProjectListMatch] {
++        let taken = Set(lists.compactMap { $0.project.map { normal($0.key) } })
++        var usedProjects = Set<String>()
++        var out: [ProjectListMatch] = []
++        for list in lists where list.project == nil {
++            let name = folded(list.name)
++            guard !name.isEmpty,
++                  let project = projects.first(where: {
++                      !$0.isFolder && !usedProjects.contains($0.key) && !taken.contains(normal($0.key)) && folded($0.label) == name
++                  }) else { continue }
++            usedProjects.insert(project.key)
++            out.append(ProjectListMatch(list: list, project: project,
++                                        openCount: tasks.filter { $0.section == list.id && !$0.isDone }.count))
++        }
++        return out
++    }
++
++    /// The lists after linking `list` to `project`: the one holding the project before is cleared, as the add-on does in the
++    /// same write, so what shows at once is what the gateway keeps.
++    static func linking(_ listID: String, to project: TodoProjectLink?, in sections: [TodoUserSection]) -> [TodoUserSection] {
++        sections.map { section in
++            var section = section
++            if section.id == listID { section.project = project }
++            else if let project, section.project.map({ normal($0.key) }) == normal(project.key) { section.project = nil }
++            return section
++        }
++    }
++
++    /// The list that already holds `project`, other than `listID`: the move-confirm's "X is on Y".
++    static func holder(of key: String, besides listID: String?, in sections: [TodoUserSection]) -> TodoUserSection? {
++        sections.first { $0.id != listID && $0.project.map { normal($0.key) } == normal(key) }
++    }
++}
+diff --git a/HermesKit/Pages/Tasks/TasksStore.swift b/HermesKit/Pages/Tasks/TasksStore.swift
+index 0a64f86..226f174 100644
+--- a/HermesKit/Pages/Tasks/TasksStore.swift
++++ b/HermesKit/Pages/Tasks/TasksStore.swift
+@@ -183,6 +183,8 @@ nonisolated struct TodoSnapshot: Codable, Sendable {
+     var seenOffers: [TodoOffer]?
+     /// Custom interval / after-completion recurrence supported by the add-on.
+     var customRepeat: Bool?
++    /// [tasks-projects] A list can be a project's task list.
++    var projectLinks: Bool?
+ }
+ 
+ /// `POST /tasks/offers/{id}`'s answer.
+@@ -257,6 +259,9 @@ final class TasksStore {
+     private(set) var goalPagesSupported = false
+     /// Custom interval / after-completion recurrence (`custom_repeat: true` in `GET /tasks`).
+     private(set) var customRepeatSupported = false
++    /// [tasks-projects] The add-on keeps a list's project (`project_links` in `GET /tasks`, 0.9.103): the link rows and the
++    /// project page's Tasks block show only then (an older add-on would drop the link on the floor).
++    private(set) var projectLinksSupported = false
+     /// [goals step 3] Goal offers seen here, by id (newest kept, 80 at most): what a goal's chat card draws once the
+     /// gateway has let the offer go ("Answered").
+     @ObservationIgnored private var seenOffers: [String: TodoOffer] = [:]
+@@ -319,6 +324,10 @@ final class TasksStore {
+     /// [13-5] Forgotten at sign-out or a switch: an answer still on its way neither writes tasks.json again nor resets
+     /// the phone's due reminders to this account's tasks.
+     @ObservationIgnored private var closed = false
++    /// [tasks-projects] Owner 2026-12-13: "the tasks flash and vanish". A read that left before a change landed answers
++    /// without it; what lands later keeps its place: `readGeneration` when a task here was answered for / the lists were saved.
++    @ObservationIgnored private var addedAt: [String: Int] = [:]
++    @ObservationIgnored private var sectionsSavedAt = -1
+ 
+     /// Periodic refresh cadence while a Tasks surface is visible and the app is active (#509).
+     /// `GET /tasks?since=<rev>` returns a 28-byte `unchanged` response when nothing moved.
+@@ -671,6 +680,7 @@ final class TasksStore {
+         goalBotsSupported = goalsSupported && cached.value.goalBots == true
+         goalPagesSupported = goalBotsSupported && cached.value.goalPages == true
+         customRepeatSupported = cached.value.customRepeat == true
++        projectLinksSupported = listsSupported && cached.value.projectLinks == true
+         for offer in cached.value.seenOffers ?? [] { seenOffers[offer.id] = offer }
+         if !seenOffers.isEmpty { _ = TodoOfferStates.note(Array(seenOffers.values), whole: false) }
+         noteOffers(whole: false)
+@@ -692,7 +702,7 @@ final class TasksStore {
+                                     goals: goalsSupported ? goals.filter { !TodoIDs.isLocal($0.id) } : nil,
+                                     goalBots: goalBotsSupported, goalPages: goalPagesSupported,
+                                     seenOffers: seenOffers.isEmpty ? nil : Array(seenOffers.values),
+-                                    customRepeat: customRepeatSupported)
++                                    customRepeat: customRepeatSupported, projectLinks: projectLinksSupported)
+         PagesCache.write(PagesCached(at: Date().timeIntervalSince1970, value: snapshot), to: url)
+     }
+ 
+@@ -739,6 +749,7 @@ final class TasksStore {
+             adoptGoals(answer.goals)
+             goalBotsSupported = goalsSupported && answer.goalBots
+             customRepeatSupported = answer.customRepeat
++            projectLinksSupported = answer.lists && answer.projectLinks
+             if !goalBotsSupported { goalPagesSupported = false; goalPagesAsked = false }
+             else if !goalPagesAsked {
+                 goalPagesAsked = true
+@@ -750,11 +761,12 @@ final class TasksStore {
+                     else { self.goalPagesAsked = false }
+                 }
+             }
+-            if !sectionsWriting && !hasPendingSections {
++            // [tasks-projects] A read that left before the lists were saved never takes them (or a link) back.
++            if !sectionsWriting && !hasPendingSections && generation > sectionsSavedAt {
+                 sections = answer.sections ?? []
+                 sectionsSupported = answer.sections != nil
+             }
+-            adopt(fresh, rev: answer.rev, settings: answer.settings)
++            adopt(fresh, rev: answer.rev, settings: answer.settings, generation: generation)
+         } catch {
+             guard generation == readGeneration else { return }
+             if let http = error as? HTTPError, PagesREST.isUnknownRoute(http) {
+@@ -769,14 +781,16 @@ final class TasksStore {
+ 
+     /// A read's list, keeping tasks that have a write on its way and ones added here and not yet answered,
+     /// and never resurrecting tasks whose delete is in flight or queued offline.
+-    private func adopt(_ fresh: [TodoTask], rev: Int, settings: TodoSettings?) {
++    private func adopt(_ fresh: [TodoTask], rev: Int, settings: TodoSettings?, generation: Int = .max) {
+         let suppressedDeletes = deleting.union(pendingDeletedIDs)
+         let pendingIDs = pendingTaskIDs
+         var next = fresh.filter { !suppressedDeletes.contains($0.id) }
+         let places = Dictionary(next.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+         for local in tasks {
+             guard !suppressedDeletes.contains(local.id) else { continue }
+-            let inHand = inFlight[local.id] != nil || TodoIDs.isLocal(local.id) || pendingIDs.contains(local.id)
++            // [tasks-projects] Answered for after this read left: it could not have had it.
++            let late = addedAt[local.id].map { $0 >= generation } ?? false
++            let inHand = inFlight[local.id] != nil || TodoIDs.isLocal(local.id) || pendingIDs.contains(local.id) || late
+             if let at = places[local.id] {
+                 // [tasks-first] A read that left before a change landed carries the task as it was (an older rev): it
+                 // never takes the change back.
+@@ -786,6 +800,7 @@ final class TasksStore {
+             }
+         }
+         tasks = next
++        addedAt = addedAt.filter { $0.value >= generation }
+         self.rev = rev
+         if let settings { self.settings = settings }
+         hasList = true
+@@ -934,6 +949,7 @@ final class TasksStore {
+             guard !closed else { return nil }
+             tasks.removeAll { $0.id == localID }
+             put(made)
++            addedAt[made.id] = readGeneration
+             save()
+             changed()
+             reconcilePrep(TodoEdits.prepBots(before: nil, after: made, fields: nil))
+@@ -1487,6 +1503,7 @@ final class TasksStore {
+             let saved = try await api.saveSections(next)
+             guard !closed else { return nil }
+             sections = saved
++            sectionsSavedAt = readGeneration
+             save()
+             changed()
+             Task { [weak self] in await self?.refresh(force: true) }
+diff --git a/HermesKit/Pages/Tasks/TodoModel.swift b/HermesKit/Pages/Tasks/TodoModel.swift
+index 325a688..6dcea02 100644
+--- a/HermesKit/Pages/Tasks/TodoModel.swift
++++ b/HermesKit/Pages/Tasks/TodoModel.swift
+@@ -403,6 +403,23 @@ nonisolated struct TodoSettings: Codable, Hashable, Sendable {
+ 
+ /// One of your own sections on the Tasks page (owner 2026-11-04: "can we create sections? And an easy way to move the
+ /// tasks amongst the sections"). The list's order is the page's.
++/// [tasks-projects] Owner 2026-12-12: "one home per project". A list's project: its root folder as `SessionProjects.key`
++/// writes it, and the project's name as the gateway last saw it (a cache: the live name wins).
++nonisolated struct TodoProjectLink: Codable, Hashable, Sendable {
++    var key: String
++    var label: String
++
++    init(key: String, label: String) { self.key = key; self.label = label }
++
++    init(from decoder: Decoder) throws {
++        let c = try decoder.container(keyedBy: CodingKeys.self)
++        key = try c.decode(String.self, forKey: .key)
++        label = ((try? c.decodeIfPresent(String.self, forKey: .label)) ?? nil) ?? ""
++    }
++
++    enum CodingKeys: String, CodingKey { case key, label }
++}
++
+ nonisolated struct TodoUserSection: Codable, Hashable, Sendable, Identifiable {
+     var id: String
+     var name: String
+@@ -417,13 +434,15 @@ nonisolated struct TodoUserSection: Codable, Hashable, Sendable, Identifiable {
+     var inToday = true
+     /// When its bot last looked at the list.
+     var checkedAt: String?
++    /// [tasks-projects] The project it is the task list of (hermes-hq-push 0.9.103); nil when none, or from an older add-on.
++    var project: TodoProjectLink?
+ 
+-    enum CodingKeys: String, CodingKey { case id, name, color, icon, bot, adds, today, checkedAt = "checked_at" }
++    enum CodingKeys: String, CodingKey { case id, name, color, icon, bot, adds, today, project, checkedAt = "checked_at" }
+ 
+     init(id: String, name: String, color: String? = nil, icon: String? = nil, bot: String? = nil, asksFirst: Bool = false,
+-         inToday: Bool = true, checkedAt: String? = nil) {
++         inToday: Bool = true, checkedAt: String? = nil, project: TodoProjectLink? = nil) {
+         self.id = id; self.name = name; self.color = color; self.icon = icon; self.bot = bot
+-        self.asksFirst = asksFirst; self.inToday = inToday; self.checkedAt = checkedAt
++        self.asksFirst = asksFirst; self.inToday = inToday; self.checkedAt = checkedAt; self.project = project
+     }
+ 
+     init(from decoder: Decoder) throws {
+@@ -436,6 +455,7 @@ nonisolated struct TodoUserSection: Codable, Hashable, Sendable, Identifiable {
+         color = text(.color); icon = text(.icon); bot = text(.bot); checkedAt = text(.checkedAt)
+         asksFirst = text(.adds) == "ask"
+         inToday = (try? c.decodeIfPresent(Bool.self, forKey: .today)) ?? true
++        project = ((try? c.decodeIfPresent(TodoProjectLink.self, forKey: .project)) ?? nil).flatMap { $0.key.isEmpty ? nil : $0 }
+     }
+ 
+     /// As `PUT /tasks/sections` takes it: every field, an unset one sent empty so the gateway clears it.
+@@ -448,6 +468,8 @@ nonisolated struct TodoUserSection: Codable, Hashable, Sendable, Identifiable {
+         try c.encode(bot ?? "", forKey: .bot)
+         try c.encode(asksFirst ? "ask" : "auto", forKey: .adds)
+         try c.encode(inToday, forKey: .today)
++        // [tasks-projects] Always sent, so an edit never clears the link; `null` is how it is cleared on purpose.
++        if let project { try c.encode(project, forKey: .project) } else { try c.encodeNil(forKey: .project) }
+         try c.encodeIfPresent(checkedAt, forKey: .checkedAt)
+     }
+ }
+@@ -477,10 +499,12 @@ nonisolated struct TodoListAnswer: Decodable, Sendable {
+     var goalBots = false
+     /// Custom interval / after-completion recurrence (`custom_repeat: true` when an add-on supports it).
+     var customRepeat = false
++    /// [tasks-projects] A list can be the task list of a project (`project_links: true`, hermes-hq-push 0.9.103).
++    var projectLinks = false
+ 
+     enum CodingKeys: String, CodingKey {
+         case rev, tasks, settings, sections, unchanged, pages, ideas, fields, files, lists, offers, goals
+-        case goalBots = "goal_bots", customRepeat = "custom_repeat"
++        case goalBots = "goal_bots", customRepeat = "custom_repeat", projectLinks = "project_links"
+     }
+ 
+     init(rev: Int, tasks: [TodoTask]?, settings: TodoSettings? = nil, sections: [TodoUserSection]? = nil, unchanged: Bool = false) {
+@@ -520,6 +544,7 @@ nonisolated struct TodoListAnswer: Decodable, Sendable {
+         }
+         goalBots = ((try? c.decodeIfPresent(Bool.self, forKey: .goalBots)) ?? nil) ?? false
+         customRepeat = ((try? c.decodeIfPresent(Bool.self, forKey: .customRepeat)) ?? nil) ?? false
++        projectLinks = ((try? c.decodeIfPresent(Bool.self, forKey: .projectLinks)) ?? nil) ?? false
+     }
+ }
+ 
+diff --git a/HermesKit/Store/SessionStore+Sync.swift b/HermesKit/Store/SessionStore+Sync.swift
+index 22a2eb1..1a75771 100644
+--- a/HermesKit/Store/SessionStore+Sync.swift
++++ b/HermesKit/Store/SessionStore+Sync.swift
+@@ -32,6 +32,7 @@ extension SessionStore: GatewaySynced {
+             "projectNewChat": .object(device.projectNewChat.mapValues(\.json)),                      // [project-new-chat-model]
+             "projectLooks": .object(device.projectLooks.mapValues(\.json)),                          // [project-look]
+             "projectBranchRows": .object(device.projectBranchRows.mapValues { .bool($0) }),          // [project-branch-rows]
++            "projectTaskViews": .object(device.projectTaskViews.mapValues { .string($0) }),          // [tasks-projects]
+             "colors": .object(device.colors.mapValues { .number(Double($0)) }),
+             "sortBy": .string(view.sortBy.rawValue),
+             "groupBy": .string(view.groupBy.rawValue),
+@@ -97,6 +98,9 @@ extension SessionStore: GatewaySynced {
+             for (key, raw) in value["projectBranchRows"]?.object ?? [:] where device.projectBranchRows[key] == nil {
+                 if let on = raw.bool { device.projectBranchRows[key] = on }
+             }
++            for (key, raw) in value["projectTaskViews"]?.object ?? [:] where device.projectTaskViews[key] == nil {
++                if let view = raw.string { device.projectTaskViews[key] = view }   // [tasks-projects]
++            }
+         } else {
+             device.chatOrder = joined(strings("chatOrder"), device.chatOrder)
+             device.projectOrder = joined(strings("projectOrder"), merge == .firstContact ? device.projectOrder : [])
+@@ -167,6 +171,13 @@ extension SessionStore: GatewaySynced {
+                 for (key, raw) in remote { if let on = raw.bool { chosen[key] = on } }
+                 device.projectBranchRows = chosen
+             }
++            // [tasks-projects] A gateway copy written before this had no such part: the device keeps its own. A project
++            // set back to the defaults is kept as an empty string, so the change reaches the other devices.
++            if let remote = value["projectTaskViews"]?.object {
++                var chosen = merge == .firstContact ? device.projectTaskViews : [:]
++                for (key, raw) in remote { if let view = raw.string { chosen[key] = view } }
++                device.projectTaskViews = chosen
++            }
+             var prefs = view
+             if let raw = value["sortBy"]?.string, let sort = SessionSortBy(rawValue: raw) { prefs.sortBy = sort }
+             if let raw = value["groupBy"]?.string, let group = SessionGroupBy(rawValue: raw) { prefs.groupBy = group }
+diff --git a/HermesKit/Store/SessionStore+View.swift b/HermesKit/Store/SessionStore+View.swift
+index 1732aff..e6f738a 100644
+--- a/HermesKit/Store/SessionStore+View.swift
++++ b/HermesKit/Store/SessionStore+View.swift
+@@ -162,7 +162,8 @@ extension SessionStore {
+         }
+         let defaults = SessionProjects.pillEntries(projectEntries(order: order, bot: botFilter), newest: newest,
+                                            order: device.projectOrder, favorites: Set(device.favoriteProjects),
+-                                           states: SessionProjects.states(mine, projectsByProfile: displayProjectsByProfile),
++                                           states: SessionProjects.states(mine, projectsByProfile: displayProjectsByProfile)
++                                               .merging(projectTaskStates) { $0.union($1) },   // [tasks-projects]
+                                            archived: archivedProjects, showArchived: view.showArchived)
+         return SessionManualOrder.ordered(defaults, id: { $0.key }, by: device.projectPillOrder)
+     }
+@@ -329,6 +330,17 @@ extension SessionStore {
+         onChange?()
+     }
+ 
++    /// [tasks-projects] A project page's Tasks block: what it shows, in what order, for whom. Synced with the other project prefs.
++    func projectTaskView(_ key: String) -> ProjectTaskView { ProjectTaskView(raw: device.projectTaskViews[key]) }
++
++    func setProjectTaskView(_ key: String, _ view: ProjectTaskView) {
++        guard projectTaskView(key) != view else { return }
++        device.projectTaskViews[key] = view.raw   // "" (the defaults) is kept so sync carries going back
++        AppLog.trace("sessions", "project tasks view \(view.show.rawValue)/\(view.sort.rawValue)")
++        persistState()
++        onChange?()
++    }
++
+     /// [project-new-chat-model] The models a bot can start a chat with (`GET /api/model/options?explicit_only=1&profile=`,
+     /// the list the Jobs editor offers): signed-in providers that list models.
+     func projectModelProviders(profile: String) async throws -> [JobModelProvider] {
+@@ -373,7 +385,7 @@ extension SessionStore {
+     /// [project-settings] UI tests: every project's settings from their defaults (its pins and Sort too).
+     func resetProjectSettings() {
+         device.projectKeep = [:]; device.projectAutoDone = [:]; device.projectNotify = [:]; device.projectNewChat = [:]
+-        device.projectLooks = [:]; device.projectBranchRows = [:]
++        device.projectLooks = [:]; device.projectBranchRows = [:]; device.projectTaskViews = [:]
+         device.projectPinsLocal = [:]; device.projectPins = [:]; device.projectSorts = [:]
+         persistState()
+     }
+diff --git a/HermesKit/Store/SessionStore.swift b/HermesKit/Store/SessionStore.swift
+index 3d8ecd1..90fedd9 100644
+--- a/HermesKit/Store/SessionStore.swift
++++ b/HermesKit/Store/SessionStore.swift
+@@ -128,6 +128,8 @@ nonisolated struct SessionsDeviceState: Codable, Sendable, Hashable {
+     var projectLooks: [String: ProjectLook] = [:]
+     /// [project-branch-rows] Coding projects whose rows start with the chat's branch (key → on).
+     var projectBranchRows: [String: Bool] = [:]
++    /// [tasks-projects] Each project page's Tasks block Filter and Sort (key → `ProjectTaskView.raw`); absent: the defaults.
++    var projectTaskViews: [String: String] = [:]
+     /// [openclaw-from] Chats this device forked (new key → the chat it came from), for gateways whose rows don't say.
+     var openClawForkParents: [String: String] = [:]
+ 
+@@ -139,7 +141,7 @@ nonisolated struct SessionsDeviceState: Codable, Sendable, Hashable {
+         case chatOrder, projectOrder, projectPillOrder, botGroupOrder, favoriteProjects, openGroups, archivedProjects, botFolders
+         case botConfigFolders, projectBots, codingProjects, projectPinsLocal, projectPins, projectSorts
+         case botChatShortcuts, botThreads
+-        case projectKeep, projectAutoDone, projectNotify, projectNewChat, projectLooks, projectBranchRows
++        case projectKeep, projectAutoDone, projectNotify, projectNewChat, projectLooks, projectBranchRows, projectTaskViews
+         case openClawForkParents
+     }
+ 
+@@ -176,6 +178,7 @@ nonisolated struct SessionsDeviceState: Codable, Sendable, Hashable {
+         projectNewChat = (try? c.decodeIfPresent([String: ProjectNewChat].self, forKey: .projectNewChat)) ?? [:]
+         projectLooks = (try? c.decodeIfPresent([String: ProjectLook].self, forKey: .projectLooks)) ?? [:]
+         projectBranchRows = (try? c.decodeIfPresent([String: Bool].self, forKey: .projectBranchRows)) ?? [:]
++        projectTaskViews = (try? c.decodeIfPresent([String: String].self, forKey: .projectTaskViews)) ?? [:]
+         openClawForkParents = (try? c.decodeIfPresent([String: String].self, forKey: .openClawForkParents)) ?? [:]
+     }
+ }
+@@ -364,6 +367,9 @@ final class SessionStore {
+     var botFilter: String?
+     /// [sessions-fresh] The New or Working chip. In memory only, as the bot chip.
+     var statusChip: SessionStatusChip?
++    /// [tasks-projects] Owner 2026-12-12: "one home per project". What a project's task list adds to its pill's states (its
++    /// open tasks that need you, are finished or are being worked on), by project key; the app sets it as Tasks changes.
++    @ObservationIgnored var projectTaskStates: [String: Set<SessionProjectState>] = [:]
+     /// Ephemeral, scoped to the project whose header selected it.
+     var projectPRFilter: (key: String, state: SessionPRStatus.State)?
+     /// Ephemeral coding pipeline bucket filter (Ready / Needs You / Active / Shipped), scoped to one coding project.

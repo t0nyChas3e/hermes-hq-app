@@ -9,6 +9,9 @@ onboarding = runpy.run_path('windows/ci/fixtures/onboarding-gateway.py')
 sessions = runpy.run_path('windows/ci/fixtures/sessions-gateway.py')
 pages = runpy.run_path('windows/ci/fixtures/pages-fixture-gateway.py')
 pages['reseed']()
+project_tasks = None
+if os.getenv('HQ_SIM_PROJECT_TASKS') in ('1', 'real'):
+    import project_tasks
 work_routes = ('/api/plugins/kanban', pages['TASKS_ROUTE'], pages['GOALS_ROUTE'], '/api/cron/jobs')
 settings = onboarding['settings']
 seed = settings.seed
@@ -46,7 +49,7 @@ knowledge_pages = [
 
 def seed_sessions(profiles):
     # A project's root is shared across bots, but Hermes returns its tree per profile.
-    labels = {'studio': 'Studio renovation', 'brand': 'Brand refresh', 'trip': 'Summer trip'}
+    labels = {'studio': 'Studio renovation', 'brand': 'Brand refresh', 'trip': 'Summer trip', 'print': 'Print run'}
     profiles['ivy']['extra_chats'].clear()  # Replace the single sample session. Keep the Bot Chat.
     sessions['PROJECTS'].clear()
     sessions['SESSIONS'].clear()
@@ -89,6 +92,8 @@ def seed_sessions(profiles):
         'Update the packing list.', 'I added a travel adapter and a notebook.')
     add('type', 'research', 'brand', 'Type samples', 4320,
         'Can I see both options together?', 'Here are the two typefaces side by side.')
+    if project_tasks:
+        add('proof', 'notes', 'print', 'Proof check', 90, 'Is the proof ready?', 'The proof arrives on Monday.')
     if os.getenv('HQ_SIM_SESSIONS') == '1':
         # Keep enough rows to scroll under the fixed switch even on iPad.
         for index in range(24):
@@ -359,6 +364,11 @@ def handler(gateway):
     work = pages['handler'](gateway).route
 
     class Handler(base_handler(gateway)):
+        def project_tasks_request(self, path, query=''):
+            if self.authed(path):
+                body = {} if self.command in ('GET', 'DELETE') else self.body()
+                self.reply(*(project_tasks.route(self.command, path, body, query) or (404, {'detail': 'Not found'})))
+
         def work_request(self, path):
             if self.authed(path):
                 body = {} if self.command == 'GET' else self.body()
@@ -366,6 +376,11 @@ def handler(gateway):
 
         def do_POST(self):
             path = urlparse(self.path).path
+            if project_tasks and path == '/__fixture/project-tasks':
+                project_tasks.STATE['down'] = bool(self.body().get('down'))
+                return self.reply(200, {'down': project_tasks.STATE['down']})
+            if project_tasks and path.startswith(project_tasks.ROUTE):
+                return self.project_tasks_request(path, urlparse(self.path).query)
             if gbrain and path == knowledge_path + '/facts' and self.authed(path):
                 body = self.body()
                 if not body.get('fact') or body.get('visibility') not in ['private', 'world']:
@@ -378,14 +393,27 @@ def handler(gateway):
                 return self.work_request(path)
             return super().do_POST()
 
+        def do_PUT(self):
+            path = urlparse(self.path).path
+            if project_tasks and path.startswith(project_tasks.ROUTE):
+                return self.project_tasks_request(path, urlparse(self.path).query)
+            inherited = getattr(super(), 'do_PUT', None)
+            return inherited() if inherited else self.reply(404, {'detail': 'Not found'})
+
         def do_DELETE(self):
             path = urlparse(self.path).path
+            if project_tasks and path.startswith(project_tasks.ROUTE):
+                return self.project_tasks_request(path, urlparse(self.path).query)
             if path.startswith(work_routes):
                 return self.work_request(path)
             return self.reply(404, {'detail': 'Not found'})
 
         def do_GET(self):
             path = urlparse(self.path).path
+            if project_tasks and path == '/__fixture/project-tasks':
+                return self.reply(200, project_tasks.snapshot())
+            if project_tasks and path.startswith(project_tasks.ROUTE):
+                return self.project_tasks_request(path, urlparse(self.path).query)
             if gbrain and path == '/api/dashboard/plugins' and self.authed(path):
                 return self.reply(200, [dict(name=knowledge_plugin, label='GBrain', tab=dict(path='/gbrain'),
                                             has_api=True, entry='dist/index.js', source='git')])
@@ -503,6 +531,8 @@ def handler(gateway):
 
         def do_PATCH(self):
             path = urlparse(self.path).path
+            if project_tasks and path.startswith(project_tasks.ROUTE):
+                return self.project_tasks_request(path, urlparse(self.path).query)
             if gbrain and path.startswith(knowledge_path + '/') and self.authed(path):
                 body = self.body()
                 if path == knowledge_path + '/settings' and set(body) == {'auto_recall'}:

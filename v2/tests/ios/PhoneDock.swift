@@ -19,6 +19,8 @@ final class PhoneDock: XCTestCase {
         let clawGateway = Bundle(for: PhoneDock.self).url(forResource: "claw-gateway", withExtension: "txt")
         let parity = Bundle(for: PhoneDock.self).url(forResource: "parity", withExtension: "txt")
         let sessionsOnly = Bundle(for: PhoneDock.self).url(forResource: "sessions", withExtension: "txt")
+        let projectTasks = Bundle(for: PhoneDock.self).url(forResource: "project-tasks", withExtension: "txt")
+        let projectTasksType = Bundle(for: PhoneDock.self).url(forResource: "project-tasks-type", withExtension: "txt")
         let thinking = Bundle(for: PhoneDock.self).url(forResource: "thinking", withExtension: "txt")
         let faces = Bundle(for: PhoneDock.self).url(forResource: "faces", withExtension: "txt")
         let helpers = Bundle(for: PhoneDock.self).url(forResource: "helpers", withExtension: "txt")
@@ -38,14 +40,18 @@ final class PhoneDock: XCTestCase {
         let appearanceControls = Bundle(for: PhoneDock.self).url(forResource: "controls", withExtension: "txt")
         let openClaw = Bundle(for: PhoneDock.self).url(forResource: "openclaw", withExtension: "txt") != nil
         let modes = [parity, menus, thinking, faces, clawGateway, setup, cards, questions, nameChat, gbrain,
-                     themes, sessionsOnly, connections, tiles, icons, moreOnly, inputs, helpers, background]
+                     themes, sessionsOnly, projectTasks, connections, tiles, icons, moreOnly, inputs, helpers, background]
         let appearance = try modes.compactMap { $0 }.first.map {
             try String(contentsOf: $0, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         // An argument-domain value would mask changes made through Light or Dark.
         if appearanceControls == nil { app.launchArguments = ["-hqn.appearance", appearance ?? "light"] }
-        if parity != nil || nameChat != nil || gbrain != nil || moreOnly != nil || menus != nil || thinking != nil || faces != nil || setup != nil || clawGateway != nil || inputs != nil || sessionsOnly != nil || themes != nil || appearanceControls != nil {
+        if parity != nil || nameChat != nil || gbrain != nil || moreOnly != nil || menus != nil || thinking != nil || faces != nil || setup != nil || clawGateway != nil || inputs != nil || sessionsOnly != nil || projectTasks != nil || themes != nil || appearanceControls != nil {
             app.launchArguments += ["-HQDebugWelcome", "YES", "-HQFirstRunArrival", "YES"]
+        }
+        if let projectTasksType {
+            let size = try String(contentsOf: projectTasksType, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", size]
         }
         if openClaw {
             app.launchArguments += ["-HQDebugThemeSide", "openclaw"]
@@ -234,6 +240,14 @@ final class PhoneDock: XCTestCase {
         }
         if background != nil {
             checkBackgroundTask(app, composer: composer, shot: shot)
+            return
+        }
+
+        if projectTasks != nil {
+            let tip = app.buttons["memo.tip.close"]
+            if tip.waitForExistence(timeout: 2) { tip.tap() }
+            try await checkProjectTasks(app, appearance: appearance ?? "light", shot: shot,
+                                        gateway: try XCTUnwrap(URL(string: local.url)))
             return
         }
 

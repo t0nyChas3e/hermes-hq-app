@@ -36,6 +36,21 @@ def check_phone_template(src):
             raise ValueError('Review the phone provider template in the pinned archive.')
 
 
+# Set to False by scripts/project-tasks-patch.py, which builds the tree this patch applies to.
+PROJECT_TASKS = True
+PROJECT_TASK_TESTS = ('ProjectTaskLinkRoundTripTests', 'ProjectTaskLinkTests', 'ProjectTaskViewTests', 'ProjectTasksTests',
+                      'ProjectTasksWorkTests')
+
+
+def apply_project_tasks(src):
+    """The project page's Tasks block, its link to a task list and its unit tests (iPhone and iPad)."""
+    run('git', 'apply', '--directory=' + str(src.relative_to(BASE)), BASE / 'native/project-tasks.patch', BASE / 'native/project-tasks-fixups.patch', cwd=BASE)
+    (src / 'Tests/Sessions').mkdir(parents=True, exist_ok=True)
+    for name in PROJECT_TASK_TESTS:
+        shutil.copy2(BASE / f'tests/ios-models/{name}.swift', src / f'Tests/Sessions/{name}.swift')
+    shutil.copy2(BASE / 'tests/ios-models/tasks-project-link.json', src / 'Tests/Fixtures/tasks-project-link.json')
+
+
 def assemble(src, mobile):
     archive = src / 'source.tar'
     run('git', '-C', SOURCE, 'archive', '--format=tar', '-o', archive, REV)
@@ -171,6 +186,9 @@ def assemble(src, mobile):
         run('git', 'apply', '--directory=' + str(src.relative_to(BASE)), BASE / 'native/phone-session-draft.patch',
             BASE / 'native/phone-usage-placement.patch', cwd=BASE)
         shutil.copy2(BASE / 'native/SessionDraft.swift', src / 'App/Sessions/SessionDraft.swift')
+        # Tasks on the project page. It overlaps the Sessions, Tasks and page-input patches above, so it goes after them.
+        if PROJECT_TASKS:
+            apply_project_tasks(src)
     shutil.copy2(BASE / 'native/SetupGuide.swift', src / 'App/Onboarding/WelcomeView.swift')
     run('node', BASE / 'scripts/setup-art.mjs', src, cwd=BASE)
     check_phone_template(src)
