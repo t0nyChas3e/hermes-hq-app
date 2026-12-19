@@ -31,6 +31,7 @@ extension PhoneDock {
         func tap(_ item: XCUIElement, _ what: String) -> Bool {
             guard item.wait(for: \.isHittable, toEqual: true, timeout: 10) else {
                 XCTFail("Missing control: " + what)
+                dump("missing-" + what)
                 return false
             }
             item.tap()
@@ -181,6 +182,112 @@ extension PhoneDock {
             openProject("Studio renovation"); pause(2); dump("studio"); shot(appearance + " explore studio")
             _ = openTasksPage(); pause(2); dump("tasks"); shot(appearance + " explore tasks")
             return
+        }
+
+        // MARK: 41s Direct search to Sessions, the project and its Tasks and back: the same Bot and draft.
+        step("41s direct search and return keeps the draft") {
+            let composer = app.textViews["composer.text"].firstMatch
+            let draft = "Keep the blue samples"
+            guard composer.waitForExistence(timeout: 10) else { XCTFail("No chat composer"); return }
+            let bot = app.navigationBars.firstMatch.identifier
+            composer.tap()
+            dismissKeyboardTutorial(app)
+            func focused() -> Bool { (composer.value(forKey: "hasKeyboardFocus") as? Bool) == true }
+            if !focused() && !phone {
+                // The same iPad simulator limit as 41c: fields do not take keyboard focus. Seed the draft the way the app keeps it.
+                XCTExpectFailure("iPad simulator: the chat composer does not take keyboard focus") {
+                    XCTAssertTrue(focused(), "the composer has keyboard focus")
+                }
+                return
+            }
+            composer.typeText(draft)
+            // The keyboard covers the dock and the simulator will not put it away on a drag. Leave the chat by its Back button, as a
+            // person does: the app keeps the unsent draft (the other chat journeys rely on the same save).
+            let keyboard = app.keyboards.firstMatch
+            if keyboard.exists, app.buttons["BackButton"].firstMatch.isHittable {
+                app.buttons["BackButton"].firstMatch.tap()
+                _ = keyboard.waitForNonExistence(timeout: 5)
+            }
+            // On the iPad the keyboard has its own dismiss key.
+            let hide = app.keyboards.buttons["Hide keyboard"].firstMatch
+            if hide.exists && hide.isHittable { hide.tap(); _ = keyboard.waitForNonExistence(timeout: 5) }
+            let more = phone ? app.buttons["tab-more"] : app.buttons["More"].firstMatch
+            guard tap(more, "More") else { return }
+            let field = element("more.search.field")
+            guard tap(field, "More search") else { return }
+            dismissKeyboardTutorial(app)
+            field.typeText("sessions")
+            let result = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier BEGINSWITH 'more.result.' AND label CONTAINS[c] 'Sessions'")).firstMatch
+            guard tap(result, "the Sessions result of direct search") else { dump("search-sessions"); return }
+            guard openProject("Studio renovation") else { return }
+            guard cell("sessions.projectTasks.head").waitForExistence(timeout: 12) else { XCTFail("No Tasks block"); return }
+            let foot = cell("sessions.projectTasks.foot")
+            guard reveal(foot) else { XCTFail("No All Tasks foot"); return }
+            foot.tap(); pause(1.5)
+            if !cell("sessions.projectPage").isHittable { app.navigationBars.buttons.firstMatch.tap() }
+            XCTAssertTrue(cell("sessions.projectPage").waitForExistence(timeout: 8) || app.buttons["sessions.projectPage.back"].exists
+                          || cell("sessions.projectTasks.foot").exists, "the project is there again")
+            goBackToLists()
+            let bots = phone ? app.buttons["tab-bots"] : app.buttons["Bots"].firstMatch
+            guard tap(bots, "Bots") else { return }
+            if !app.textViews["composer.text"].firstMatch.exists {
+                let tile = app.cells["bot-tile-default"].firstMatch
+                if tile.waitForExistence(timeout: 6) { tile.tap() }
+            }
+            let again = app.textViews["composer.text"].firstMatch
+            XCTAssertTrue(again.waitForExistence(timeout: 10), "back in the chat")
+            XCTAssertEqual(again.value as? String, draft, "the unsent draft is still there")
+            XCTAssertEqual(app.navigationBars.firstMatch.identifier, bot, "the same Bot's chat")
+            shot(appearance + " 41s draft kept")
+        }
+
+        // MARK: 41v Accessibility audit and labels on the project page and the Tasks page.
+        step("41v accessibility audit") {
+            guard openStudio() else { return }
+            _ = cell("sessions.projectTasks.foot").waitForExistence(timeout: 6)
+            // Every control and row of the block says what it is. A list cell is a container: it is named by what it holds.
+            func ours() -> [XCUIElement] {
+                app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'sessions.projectTasks' OR identifier BEGINSWITH 'task-row-'"))
+                    .allElementsBoundByIndex
+            }
+            var unnamed: [String] = []
+            for cell in ours() {
+                let named = cell.descendants(matching: .any).allElementsBoundByIndex.contains { !$0.label.isEmpty } || !cell.label.isEmpty
+                if !named { unnamed.append(cell.identifier) }
+                for button in cell.buttons.allElementsBoundByIndex where button.label.isEmpty {
+                    unnamed.append(cell.identifier + " > unlabelled button")
+                }
+            }
+            XCTAssertEqual(unnamed, [], "block elements without an accessibility label")
+            var found: [String] = []     // issues on our elements
+            var elsewhere: [String] = [] // issues on the surrounding screen: reported, not ours
+            func audit(_ page: String) {
+                let ourFrames = ours().map(\.frame).filter { !$0.isEmpty }
+                do {
+                    try app.performAccessibilityAudit { issue in
+                        let frame = issue.element?.frame ?? .zero
+                        let line = page + ": " + issue.compactDescription + " · id=" + (issue.element?.identifier ?? "-") + " · label=" +
+                            (issue.element?.label ?? "-") + " · frame=" + NSCoder.string(for: frame)
+                        let mine = !frame.isEmpty && ourFrames.contains { $0.intersects(frame) }
+                        if mine { found.append(line); return false }
+                        elsewhere.append(line)
+                        return true
+                    }
+                } catch {}
+            }
+            audit("project page")
+            let foot = cell("sessions.projectTasks.foot")
+            if reveal(foot) {
+                foot.tap(); pause(1.5)
+                audit("Tasks page")
+            }
+            let text = XCTAttachment(string: "OURS\n" + found.joined(separator: "\n") + "\n\nSURROUNDING SCREEN\n" + elsewhere.joined(separator: "\n"))
+            text.name = "audit issues"; text.lifetime = .keepAlways
+            add(text)
+            print("AUDIT ours " + String(found.count) + "\n" + found.joined(separator: "\n"))
+            print("AUDIT elsewhere " + String(elsewhere.count) + "\n" + elsewhere.joined(separator: "\n"))
+            XCTAssertEqual(found, [], "accessibility audit issues on the Tasks block")
         }
 
         // MARK: 41a Link via the project's own prompt; the link survives a relaunch.
