@@ -377,3 +377,49 @@ for (const [width, height] of [[1440, 900], [520, 500]] as const) {
     for (const name of [/^Complete /, /^Open /, /^Work on It: /, /^Schedule /, /^More for /]) await expect(row.getByRole('button', { name })).toHaveCount(1)
   })
 }
+
+test('direct search to a project, Tasks and All Tasks and back keep the same Bot, gateway and draft', async ({
+  hq: { page, server, resize },
+}) => {
+  seed(server)
+  await jasper(page)
+  await resize(520, 500)
+  const title = (await page.locator('.chat-title').textContent())!
+  const composer = page.locator('#composer')
+  await composer.fill('Keep the blue samples')
+  const search = page.getByRole('button', { name: 'Search', exact: true })
+  await search.click()
+  const dialog = page.getByRole('dialog', { name: 'Search' })
+  await dialog.getByRole('combobox').fill('Sessions')
+  await dialog.getByRole('combobox').press('Enter')
+  const sessions = page.getByRole('main', { name: 'Sessions' })
+  await sessions.getByRole('button', { name: 'Projects', exact: true }).click()
+  await sessions.getByRole('button', { name: /^Design/ }).click()
+  await linkDesign(sessions)
+  await sessions.getByRole('button', { name: 'All Tasks, 2' }).click()
+  const tasks = page.getByRole('main', { name: 'Tasks', exact: true })
+  await tasks.getByRole('button', { name: 'Back to Design' }).click()
+  await expect(sessions.getByRole('button', { name: 'All Tasks, 2' })).toBeFocused()
+  // Back to the chat the person left: same Bot, same gateway, same unsent draft.
+  await page.getByRole('button', { name: 'Chat', exact: true }).first().click()
+  await expect(page.locator('.chat-title')).toHaveText(title)
+  await expect(composer).toHaveValue('Keep the blue samples')
+  expect(server.calls.filter((c) => c.method === 'prompt.submit')).toHaveLength(0)
+  expect(server.calls.filter((c) => c.method === 'session.create')).toHaveLength(0)
+})
+
+test('the Tasks block holds up with increased contrast and forced colors', async ({ hq: { page, server, resize } }) => {
+  seed(server)
+  const sessions = await openProject(page, resize, 'Design')
+  await linkDesign(sessions)
+  for (const media of [{ contrast: 'more' }, { forcedColors: 'active' }] as const) {
+    await page.emulateMedia({ ...media, colorScheme: 'light' })
+    await expect(sessions.getByRole('button', { name: 'All Tasks, 2' })).toBeVisible()
+    const { violations } = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .setLegacyMode()
+      .analyze()
+    expect(violations.filter((v) => v.impact === 'critical' || v.impact === 'serious')
+      .map((v) => [v.id, v.nodes[0].target])).toEqual([])
+  }
+})
