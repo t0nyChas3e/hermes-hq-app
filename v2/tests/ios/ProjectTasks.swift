@@ -87,6 +87,8 @@ extension PhoneDock {
             return true
         }
         func closeSheet() {
+            // A menu a failed step left open covers the tabs: tap away from it.
+            if app.buttons["tasks.options"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.6)).tap() }
             let close = app.buttons["sheet.close"].firstMatch
             if close.exists { close.tap() }
         }
@@ -167,7 +169,7 @@ extension PhoneDock {
             // The view menu lists the lists; choosing one makes it the page's view, and the menu then offers Edit List….
             let picker = app.buttons["tasks.view"].firstMatch
             guard tap(picker, "the view menu") else { return }
-            let pill = app.buttons["tasks.view.list.Studio renovation"].firstMatch
+            let pill = app.buttons.matching(NSPredicate(format: "label == 'Studio renovation'")).firstMatch
             guard pill.waitForExistence(timeout: 10) else { XCTFail("No Studio renovation in the view menu"); dump("view-menu"); return }
             shot(appearance + " 41d tasks home")
             pill.tap()
