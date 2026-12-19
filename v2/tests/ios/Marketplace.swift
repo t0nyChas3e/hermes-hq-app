@@ -16,6 +16,14 @@ extension PhoneDock {
         let top = keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
         top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.0)), withVelocity: 600, thenHoldForDuration: 0.04)
         if keyboard.waitForNonExistence(timeout: 3) { return }
+        // A short chat does not scroll under the drag above: flick its table, then tap its blank area.
+        let table = app.tables["chat.table"].firstMatch
+        if table.exists {
+            table.swipeDown(velocity: .fast)
+            if keyboard.waitForNonExistence(timeout: 3) { return }
+            table.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+            if keyboard.waitForNonExistence(timeout: 3) { return }
+        }
         // A tap on the page's own title or empty area ends editing on pages that resign on tap.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
         if keyboard.waitForNonExistence(timeout: 3) { return }
