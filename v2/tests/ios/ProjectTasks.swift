@@ -159,6 +159,9 @@ extension PhoneDock {
 
         var results: [(String, Bool)] = []
         func step(_ name: String, _ body: () throws -> Void) rethrows {
+            // TEST_RUNNER_HQ_PT_ONLY=41c,41q runs just those journeys (for chasing one failure).
+            if let only = ProcessInfo.processInfo.environment["HQ_PT_ONLY"], !only.isEmpty,
+               !only.split(separator: ",").contains(where: { name.hasPrefix($0) }) { return }
             let before = testRun?.totalFailureCount ?? 0
             XCTContext.runActivity(named: name) { _ in
                 do { try body() } catch { XCTFail("\(name): \(error)") }
@@ -426,7 +429,13 @@ extension PhoneDock {
             let field = app.textViews["tasks.new.title"].firstMatch.exists ? app.textViews["tasks.new.title"].firstMatch : app.textFields["tasks.new.title"].firstMatch
             guard field.waitForExistence(timeout: 8) else { XCTFail("the New Task sheet"); dump("new-task"); return }
             shot(appearance + " 41c sheet")
-            field.tap()
+            // The field takes focus when the sheet opens; a tap that lands while the sheet is still settling can miss it.
+            func focused() -> Bool { (field.value(forKey: "hasKeyboardFocus") as? Bool) == true }
+            for attempt in 0..<4 where !focused() {
+                field.tap(); pause(0.8)
+                shot(appearance + " 41c focus try \(attempt)")
+            }
+            XCTAssertTrue(focused(), "the New Task title has keyboard focus (keyboards: \(app.keyboards.count))")
             field.typeText("Pick the spring titles")
             shot(appearance + " 41c typed")
             let add = app.navigationBars.buttons["tasks.new.add"].firstMatch
