@@ -183,6 +183,28 @@ extension PhoneDock {
             return
         }
 
+        // MARK: 41z (only when asked for) which text fields take focus on this device.
+        if ProcessInfo.processInfo.environment["HQ_PT_ONLY"]?.contains("41z") == true {
+            func has(_ e: XCUIElement) -> Bool { (e.value(forKey: "hasKeyboardFocus") as? Bool) == true }
+            guard openProject("Print run") else { return }
+            var seen: [String] = []
+            let search = element("sessions.search.field")
+            if search.waitForExistence(timeout: 5) { search.tap(); pause(0.8); seen.append("project search: \(has(search)) kb \(app.keyboards.count)") } else { seen.append("no project search field") }
+            shot(appearance + " 41z search")
+            if search.exists, has(search) { search.typeText("x"); seen.append("typed in search") }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let head = cell("sessions.projectTasks.head")
+            if head.waitForExistence(timeout: 8), tap(head.buttons["New Task"].firstMatch, "New Task") {
+                let f = app.textViews["tasks.new.title"].firstMatch.exists ? app.textViews["tasks.new.title"].firstMatch : app.textFields["tasks.new.title"].firstMatch
+                _ = f.waitForExistence(timeout: 6); pause(1.5)
+                seen.append("sheet title autofocus: \(has(f)) kb \(app.keyboards.count)")
+                shot(appearance + " 41z sheet")
+                let x = app.buttons["sheet.close"].firstMatch; if x.exists { x.tap() }
+            }
+            XCTFail("probe: " + seen.joined(separator: "; "))
+            return
+        }
+
         // MARK: 41a Link via the project's own prompt; the link survives a relaunch.
         step("41a link via prompt") {
             guard openProject("Brand refresh") else { return }
