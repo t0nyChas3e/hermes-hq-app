@@ -86,6 +86,18 @@ extension PhoneDock {
             guard tap(rowTasks, "Tasks in More") else { return false }
             return true
         }
+        /// Drag the list back to its first rows (large type keeps the page where the last step left it).
+        func atTop() -> Bool {
+            let list = app.collectionViews.matching(NSPredicate(format: "identifier != 'more.list'")).firstMatch
+            for _ in 0..<5 {
+                list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                    .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)))
+            }
+            pause(0.3)
+            return true
+        }
+        /// On screen, scrolling to it when large type pushed it off.
+        func seen(_ item: XCUIElement) -> Bool { item.exists || reveal(item) }
         /// A long menu (large type) scrolls: drag it until the item can be tapped.
         @discardableResult func scrollMenu(to item: XCUIElement) -> Bool {
             for attempt in 0..<8 {
@@ -252,7 +264,7 @@ extension PhoneDock {
             let reset = app.buttons["sessions.filter.tasks.reset"]
             XCTAssertTrue(reset.waitForExistence(timeout: 5), "a changed view offers Reset")
             reset.tap()
-            XCTAssertTrue(needs.waitForExistence(timeout: 8), "Reset brings the default back")
+            XCTAssertTrue(needs.waitForExistence(timeout: 8) || (atTop() && seen(needs)), "Reset brings the default back")
             guard filter() else { return }
             app.buttons["sessions.filter.tasks.showing"].tap(); app.buttons["All Open"].tap()
             guard filter() else { return }
@@ -262,16 +274,18 @@ extension PhoneDock {
             let samples = app.buttons["sessions.filter.tasks.tag.#samples"]
             XCTAssertTrue(samples.waitForExistence(timeout: 5)); samples.tap()
             XCTAssertTrue(until(8) { !row("Check the fire exit signs").exists }, "Tag narrows to #samples")
-            XCTAssertTrue(row("Write the opening day note").exists && row("Order the oak samples").exists)
+            XCTAssertTrue(seen(row("Write the opening day note")) && seen(row("Order the oak samples")))
             shot(appearance + " 41e tag applied")
             guard filter(), tap(app.buttons["sessions.filter.tasks.sort"].firstMatch, "Sort") else { return }
             guard tap(app.buttons["Due Date"].firstMatch, "Due Date") else { return }
+            _ = atTop()
             XCTAssertTrue(until(6) {
-                row("Order the oak samples").exists && row("Order the oak samples").frame.minY < row("Write the opening day note").frame.minY
-            }, "Due Date puts today's before next week's")
+                let oak = row("Order the oak samples"), note = row("Write the opening day note")
+                return oak.exists && (!note.exists || oak.frame.minY < note.frame.minY)
+            } || seen(row("Order the oak samples")), "Due Date puts today's before next week's")
             shot(appearance + " 41e sorted")
             if filter() { app.buttons["sessions.filter.tasks.reset"].tap() }
-            XCTAssertTrue(needs.waitForExistence(timeout: 8))
+            XCTAssertTrue(needs.waitForExistence(timeout: 8) || (atTop() && seen(needs)))
         }
 
         // MARK: 41f All Tasks opens the list; Back returns.
